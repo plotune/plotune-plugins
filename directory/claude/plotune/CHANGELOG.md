@@ -8,4 +8,4 @@
 
 ## 0.1.3 — nexus-cloud-orientation: run_test_sequence's definition schema lists every step type; describe_test_sequence_steps is no longer offered through mcp.plotune.net (OpenAI review, 6.2b). gateway-tools.json from the monorepo catalog at d94d1bc (main, #329; 297 tools).
 
-## 0.1.4 — Removed the nexus-cloud-orientation skill: it repeated the gateway's own Nexus instructions and added rules the product does not have (that flashing is not offered, that confirmations cannot be skipped, conditions on nexus_exec). The requirements and V-cycle skills never used it.
+## 0.1.4 — Removed the nexus-cloud-orientation skill: it repeated the gateway's own Nexus instructions and added rules the product does not have (that flashing is not offered, that confirmations cannot be skipped, conditions on nexus_exec). The requirements and V-cycle skills never used it. Also removed the AI-pool hook (hooks/hooks.json and scripts/pool_hook.py), bundled from plotune-requirements 0.10.3.

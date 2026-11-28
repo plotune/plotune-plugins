@@ -40,7 +40,7 @@ claude plugin validate .
 | `plugins/<n>/.openai-plugin/plugin.json` | OpenAI plugin manifest (Agent Plugins schema, listing fields under `extensions.com.openai`); `tools/package_openai.py` copies it to the ZIP root and fills in `version` | yes (no `version` key) |
 | `plugins/<n>/index.js` | OpenCode adapter | **no**: generated from `tools/opencode-adapter.js` by `tools/sync_opencode.py` |
 | `.claude-plugin/`, `.agents/plugins/`, `.cursor-plugin/` `marketplace.json` | catalogs (Claude+Copilot / Codex / Cursor) | yes; Claude entries never carry `version` |
-| `plugins/plotune/{skills/<13 requirements skills>,scripts,schema,templates,migrations,docs,examples,hooks}` | copies of `plugins/plotune-requirements`, declared in `tools/bundles.json` | **no**: edit the source, then `python tools/sync_bundles.py` |
+| `plugins/plotune/{skills/<13 requirements skills>,scripts,schema,templates,migrations,docs,examples}` | copies of `plugins/plotune-requirements`, declared in `tools/bundles.json` | **no**: edit the source, then `python tools/sync_bundles.py` |
 | `directory/claude/plotune/` | the Claude directory edition of `plotune` (what the directory submission points at): only Markdown, JSON and PNG, no hooks, scripts or package files | **no**: `python tools/build_claude_directory.py` (also after every `plotune` change or version bump) |
 | `plugins/plotune/references/gateway-tools.json` | gateway tool names, generated from the monorepo catalog | **no**: `python tools/generate_gateway_tools.py <monorepo>/packages/contracts/mcp-catalog` |
 | `tools/` | repo tooling and its tests | yes, test-first |
