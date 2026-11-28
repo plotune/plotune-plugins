@@ -5,7 +5,7 @@ description: Use first whenever a task touches Plotune through the plotune MCP s
 
 # Plotune orientation
 
-One connection, three products. The `plotune` MCP server (`https://mcp.plotune.net/mcp`, registered by this plugin) puts the tools of **RMS** (requirements), **Stream** (event history, dashboards, analytics) and **Nexus** (cloud sessions on Nexus Edges and the test devices attached to them) behind one sign-in. Read this skill first; then use the product skill that fits: `stream-orientation`, `nexus-cloud-orientation`, or the requirements skills (`workspace-management`, `requirements-governance`, ...).
+One connection, three products. The `plotune` MCP server (`https://mcp.plotune.net/mcp`, registered by this plugin) puts the tools of **RMS** (requirements), **Stream** (event history, dashboards, analytics) and **Nexus** (cloud sessions on Nexus Edges and the test devices attached to them) behind one sign-in. Read this skill first; then use the product skill that fits: `stream-orientation` or the requirements skills (`workspace-management`, `requirements-governance`, ...).
 
 ## 1. Connect
 
