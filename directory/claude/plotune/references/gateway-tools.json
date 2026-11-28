@@ -2,7 +2,7 @@
   "generatedFrom": {
     "repository": "plotune monorepo",
     "catalog": "packages/contracts/mcp-catalog",
-    "commit": "563347203e7c07496cea34a32f29b8cc2742ff7e"
+    "commit": "d94d1bc5b9f133e5e5e3a2f50505a44091d5686d"
   },
   "tools": [
     "acquire_can_interface",
