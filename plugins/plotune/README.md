@@ -27,16 +27,15 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 |---|---|
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history through the gateway, analysis jobs, and which tools need your confirmation. |
-| `nexus-cloud-orientation` | Cloud Nexus sessions: find an Edge, start and poll a session, device tools, long work as jobs, and stopping the session. Hardware-actuating tools are confirmed every time. |
 | 13 requirements skills | `agent-execution`, `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `lead-task-tracking`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`. |
 
 ## What is bundled, and from where
 
-The requirements skills and what they depend on (`scripts/`, `schema/`, `templates/`, `migrations/`, `docs/`, `examples/` and the AI-pool `hooks/`) are **copies of [`plotune-requirements`](../plotune-requirements)**, which stays the only place to edit them. `tools/bundles.json` declares the copied paths and `python tools/sync_bundles.py` refreshes them (`--check` fails when a copy differs). Do not edit those paths here.
+The requirements skills and what they depend on (`scripts/`, `schema/`, `templates/`, `migrations/`, `docs/` and `examples/`) are **copies of [`plotune-requirements`](../plotune-requirements)**, which stays the only place to edit them. `tools/bundles.json` declares the copied paths and `python tools/sync_bundles.py` refreshes them (`--check` fails when a copy differs). Do not edit those paths here.
 
 Not bundled: the appliance skills of `plotune-nexus` (they target a per-device URL and the old, unprefixed tool names), and the requirements plugin's own `tests/` and `evals/`.
 
-The bundled hook only records subagent calls when you have an `ai-pool.json`, as in `plotune-requirements`. Do not install `plotune` and `plotune-requirements` together: the same skills and the same hook would be present twice.
+Do not install `plotune` and `plotune-requirements` together: the same skills would be present twice.
 
 ## Tool names
 

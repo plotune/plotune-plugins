@@ -13,3 +13,5 @@
 ## 0.10.1 — Release marker for the requirements-cycle skill, AI pool and Claude Code pool hook; no functional change since 0.10.0
 
 ## 0.10.2 — requirements-cycle pool.md: the Claude Code hook ships only with the full plugin; editions without hooks have neither it nor its script
+
+## 0.10.3 — Removed the Claude Code hook (hooks/hooks.json and scripts/pool_hook.py): the AI pool meters through pool.py run and pool.py record only.

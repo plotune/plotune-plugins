@@ -5,7 +5,7 @@ description: Use first whenever a task touches Plotune through the plotune MCP s
 
 # Plotune orientation
 
-One connection, three products. The `plotune` MCP server (`https://mcp.plotune.net/mcp`, registered by this plugin) puts the tools of **RMS** (requirements), **Stream** (event history, dashboards, analytics) and **Nexus** (cloud sessions on Nexus Edges and the test devices attached to them) behind one sign-in. Read this skill first; then use the product skill that fits: `stream-orientation`, `nexus-cloud-orientation`, or the requirements skills (`workspace-management`, `requirements-governance`, ...).
+One connection, three products. The `plotune` MCP server (`https://mcp.plotune.net/mcp`, registered by this plugin) puts the tools of **RMS** (requirements), **Stream** (event history, dashboards, analytics) and **Nexus** (cloud sessions on Nexus Edges and the test devices attached to them) behind one sign-in. Read this skill first; then use the product skill that fits: `stream-orientation` or the requirements skills (`workspace-management`, `requirements-governance`, ...).
 
 ## 1. Connect
 
@@ -50,4 +50,4 @@ Every product tool takes an optional `project_id` (UUID).
 
 ## 7. Where requirements live
 
-With this plugin, Plotune RMS through the connector is the requirements store. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace and an AI-pool meter; those need the `scripts/` and `hooks/` folders of the full plugin from the Plotune marketplace. Without a `scripts/` folder (the Claude directory edition), the local-workspace steps are not available: use RMS, and tell the user that local workspaces need the full plugin. Without `hooks/` (the Claude directory and OpenAI editions), subagent calls are not metered automatically.
+With this plugin, Plotune RMS through the connector is the requirements store. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace and an AI-pool meter; those need the `scripts/` folder of the full plugin from the Plotune marketplace. Without it (the Claude directory edition), those steps are not available: use RMS, and tell the user that local workspaces need the full plugin.

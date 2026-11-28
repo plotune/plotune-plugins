@@ -22,8 +22,7 @@
         "templates",
         "migrations",
         "docs",
-        "examples",
-        "hooks"
+        "examples"
       ]
     }
   ]
