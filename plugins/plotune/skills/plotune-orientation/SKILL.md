@@ -50,4 +50,4 @@ Every product tool takes an optional `project_id` (UUID).
 
 ## 7. Where requirements live
 
-With this plugin, Plotune RMS through the connector is the requirements store. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace; those need the `scripts/` folder of the full plugin from the Plotune marketplace. Without it (the Claude directory edition), those steps are not available: use RMS, and tell the user that local workspaces need the full plugin.
+With this plugin, Plotune RMS through the connector is the requirements store. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace; those need the full plugin from the Plotune marketplace. Without it (the Claude directory edition), those steps are not available: use RMS, and tell the user that local workspaces need the full plugin.

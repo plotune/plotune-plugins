@@ -111,6 +111,22 @@ class BuildClaudeDirectoryTest(unittest.TestCase):
                     build.build(self.root)
                 target.unlink()
 
+    def test_strips_full_plugin_only_text(self):
+        write(self.root / "plugins/plotune/skills/one/SKILL.md",
+              "---\nname: one\n---\nUse RMS.<!-- full-plugin-only --> Or run `scripts/review.py`.<!-- /full-plugin-only -->\n\n"
+              "<!-- full-plugin-only -->\n- Apply `templates/sqlite/schema.sql`.\n<!-- /full-plugin-only -->\n- Keep IDs.\n")
+        build.build(self.root)
+        self.assertEqual((self.out / "skills/one/SKILL.md").read_text(encoding="utf-8"),
+                         "---\nname: one\n---\nUse RMS.\n\n- Keep IDs.\n")
+
+    def test_refuses_text_that_names_files_the_edition_leaves_out(self):
+        for text in ("Run `scripts/review.py`.\n", "Use templates/csv/a.csv.\n", "Apply migrations/m.sql.\n",
+                     "<!-- full-plugin-only -->unclosed scripts/x.py\n"):
+            with self.subTest(text=text):
+                write(self.root / "plugins/plotune/docs/guide.md", text)
+                with self.assertRaises(build.DirectoryError):
+                    build.build(self.root)
+
     def test_refuses_manifest_fields_outside_the_allowed_list(self):
         write(self.root / "plugins/plotune/.claude-plugin/plugin.json", json.dumps(dict(MANIFEST, hooks="./hooks/hooks.json")))
         with self.assertRaisesRegex(build.DirectoryError, "hooks"):

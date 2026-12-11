@@ -4,9 +4,13 @@ This is an **additive** opt-in change. Existing workspace state remains authorit
 
 **Preflight:** Identify the user's canonical backend, real schema version, existing custom review/change objects and write permissions. Preserve current Guide and project-specific process definitions, including nonstandard status values. Dry-run expected new tables/field mappings, test stored reference integrity and make a backup/restore plan. Ask for explicit workspace migration authorization before applying. Read back after migration. Never auto-enable automotive compliance profiles or create fake assessment evidence.
 
+<!-- full-plugin-only -->
 **SQLite:** Run `python scripts/workspace.py migrate --backend sqlite --path FILE` to preview. After authorization, run with `--apply`: makes timestamped online SQLite backup, runs `migrations/sqlite-1.0.0-to-1.1.0.sql` inside an immediate transaction, validates column order, FK, cross-record references and schema version. It refuses unsupported versions and won't edit any frozen baseline record.
+<!-- /full-plugin-only -->
 
+<!-- full-plugin-only -->
 **CSV:** Dry-run is analogous. With `--apply`, back up existing directory, add four header-only files, update only schema version in `workspace.json`, and validate. Writes remain non-transactional across files; use SQLite for concurrent writers.
+<!-- /full-plugin-only -->
 
 **Google Sheets:** Review current tab names, headers, validation, formulas and Guide. After explicit permission, add only four blank tabs with portable headers or map to equivalent existing review/change sheets. Preserve existing rows, styling, formulas and owner permissions. Record the canonical workbook URL in *user-owned* manifest; read back all affected tabs. No automatic public cloud write.
 

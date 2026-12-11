@@ -48,6 +48,7 @@ claude plugin validate .
 ## Conventions
 
 - **`plotune` bundles `plotune-requirements`.** A change to a bundled path of the source plugin changes the `plotune` copy too: run `python tools/sync_bundles.py` and bump both plugins (`plotune-requirements` for the source change, `plotune` for the copy). `plotune`'s own skills (`plotune-orientation`, `stream-orientation`) use gateway tool names only; `tools/check_gateway_tools.py` enforces it. After a catalog change in the monorepo, regenerate `gateway-tools.json` and review the diff.
+- **Directory edition text.** `directory/claude/plotune` ships no scripts, templates or migrations. Wrap any skill or doc text that needs them in `<!-- full-plugin-only -->` … `<!-- /full-plugin-only -->`; `tools/build_claude_directory.py` leaves it out and refuses other text that names those folders.
 - Plugin `name` equals its directory name, kebab-case. Display names ("Plotune Nexus") go in `displayName` / `interface.displayName`; changing `name` breaks installs.
 - A skill's frontmatter `name` equals its directory; `description` is at most 1024 characters and says *when to use it*.
 - **Per-user MCP URLs** (Nexus) must never be a fixed URL and never live in a root `.mcp.json` (Codex/Copilot would load an unresolved placeholder). Claude's `userConfig` + `mcp/claude-nexus.mcp.json` is the pattern; other tools use their own `mcp add`.
