@@ -9,7 +9,8 @@ directory/claude/plotune with only what it accepts. That copy is what the direct
 at (plugin path `directory/claude/plotune`); it is never edited by hand.
 
 What it holds: the plugin manifest (homepage set to the public docs), the MCP config, every skill,
-the JSON references, schemas and examples the skills cite, the Markdown docs, the PNG assets, the
+the JSON references, schemas and examples the skills cite, the Markdown docs, the listing icon
+(.claude-plugin/icon.png, where the directory reads it), the
 changelog, the repository LICENSE, and a README from tools/claude-directory/README.md with {version}
 filled in. The skills are unchanged: their local-workspace and AI-pool steps are already optional
 ("where available") and need the full plugin from the Plotune marketplace.
@@ -33,7 +34,7 @@ HOMEPAGE = "https://www.plotune.net/docs/mcp"
 COPIED = [
     (".mcp.json", {".json"}),
     ("skills", {".md"}),
-    ("assets", {".png"}),
+    (".claude-plugin/icon.png", {".png"}),
     ("references", {".json", ".md"}),
     ("schema", {".json"}),
     ("docs", {".md"}),

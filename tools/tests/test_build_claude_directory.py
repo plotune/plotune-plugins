@@ -14,7 +14,7 @@ MANIFEST = {
     "keywords": ["plotune"], "skills": "./skills/", "mcpServers": "./.mcp.json", "displayName": "Plotune",
     "homepage": "https://github.com/plotune/plotune-plugins/tree/main/plugins/plotune",
     "repository": "https://github.com/plotune/plotune-plugins", "license": "Apache-2.0",
-    "icon": "./assets/logo.png", "privacyPolicyUrl": "https://www.plotune.net/privacy",
+    "icon": "./.claude-plugin/icon.png", "privacyPolicyUrl": "https://www.plotune.net/privacy",
 }
 
 
@@ -34,7 +34,8 @@ def make_repo(root: Path) -> Path:
     write(src / "mcp.json", "{}")
     write(src / "skills/one/SKILL.md", "---\nname: one\n---\nUse it.\n")
     write(src / "skills/two/roles/pool.md", "Role.\n")
-    write(src / "assets/logo.png", b"\x89PNG\r\n\x1a\nfake", binary=True)
+    write(src / ".claude-plugin/icon.png", b"\x89PNG\r\n\x1a\nfake", binary=True)
+    write(src / "assets/logo.png", b"\x89PNG\r\n\x1a\nfake", binary=True)  # other tools only
     write(src / "references/gateway-tools.json", "[]")
     write(src / "schema/data-model.json", "{}")
     write(src / "docs/guide.md", "Guide.\n")
@@ -68,8 +69,8 @@ class BuildClaudeDirectoryTest(unittest.TestCase):
     def test_builds_only_files_the_directory_accepts(self):
         build.build(self.root)
         self.assertEqual(files(self.out), {
-            ".claude-plugin/plugin.json", ".mcp.json", "skills/one/SKILL.md", "skills/two/roles/pool.md",
-            "assets/logo.png", "references/gateway-tools.json", "schema/data-model.json", "docs/guide.md",
+            ".claude-plugin/plugin.json", ".claude-plugin/icon.png", ".mcp.json", "skills/one/SKILL.md",
+            "skills/two/roles/pool.md", "references/gateway-tools.json", "schema/data-model.json", "docs/guide.md",
             "examples/sample.json", "CHANGELOG.md", "README.md", "LICENSE",
         })
         manifest = json.loads((self.out / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
