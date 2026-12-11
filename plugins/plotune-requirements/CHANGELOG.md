@@ -15,3 +15,5 @@
 ## 0.10.2 — requirements-cycle pool.md: the Claude Code hook ships only with the full plugin; editions without hooks have neither it nor its script
 
 ## 0.10.3 — Removed the Claude Code hook (hooks/hooks.json and scripts/pool_hook.py): the AI pool meters through pool.py run and pool.py record only.
+
+## 0.10.4 — Removed the AI pool from requirements-cycle (roles/pool.md, scripts/pool.py and its tests): roles use the host's own subagents directly, with no external meter or other AI runtimes.

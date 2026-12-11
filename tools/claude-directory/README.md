@@ -30,6 +30,6 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 
 ## Directory edition
 
-This folder is generated from `plugins/plotune` by `tools/build_claude_directory.py` and is never edited by hand. It leaves out what the full plugin adds for local use: the scripts, schema templates and migrations for a local SQLite, CSV or Google Sheets requirements workspace, and the hook that meters subagent calls for the optional AI pool of `requirements-cycle`. The skills mention those steps as optional; with this edition, use Plotune RMS through the connector. The full plugin is in the Plotune marketplace: https://github.com/plotune/plotune-plugins.
+This folder is generated from `plugins/plotune` by `tools/build_claude_directory.py` and is never edited by hand. It leaves out what the full plugin adds for local use: the scripts, schema templates and migrations for a local SQLite, CSV or Google Sheets requirements workspace. The skills mention those steps as optional; with this edition, use Plotune RMS through the connector. The full plugin is in the Plotune marketplace: https://github.com/plotune/plotune-plugins.
 
 Documentation: https://www.plotune.net/docs/mcp. Support: contact@plotune.net. License: Apache-2.0.

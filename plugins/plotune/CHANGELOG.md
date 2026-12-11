@@ -10,4 +10,4 @@
 
 ## 0.1.4 — Removed the nexus-cloud-orientation skill: it repeated the gateway's own Nexus instructions and added rules the product does not have (that flashing is not offered, that confirmations cannot be skipped, conditions on nexus_exec). The requirements and V-cycle skills never used it. Also removed the AI-pool hook (hooks/hooks.json and scripts/pool_hook.py), bundled from plotune-requirements 0.10.3.
 
-## 0.1.5 — Claude directory listing icon moves to .claude-plugin/icon.png (the directory reads it there); the directory edition no longer ships assets/.
+## 0.1.5 — Claude directory listing icon moves to .claude-plugin/icon.png (the directory reads it there); the directory edition no longer ships assets/. Removed the AI pool from the bundled requirements-cycle skill (roles/pool.md, scripts/pool.py), from plotune-requirements 0.10.4.

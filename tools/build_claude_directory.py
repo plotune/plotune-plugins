@@ -12,7 +12,7 @@ What it holds: the plugin manifest (homepage set to the public docs), the MCP co
 the JSON references, schemas and examples the skills cite, the Markdown docs, the listing icon
 (.claude-plugin/icon.png, where the directory reads it), the
 changelog, the repository LICENSE, and a README from tools/claude-directory/README.md with {version}
-filled in. The skills are unchanged: their local-workspace and AI-pool steps are already optional
+filled in. The skills are unchanged: their local-workspace steps are already optional
 ("where available") and need the full plugin from the Plotune marketplace.
 
 Usage:
