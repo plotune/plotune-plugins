@@ -9,10 +9,11 @@ directory/claude/plotune with only what it accepts. That copy is what the direct
 at (plugin path `directory/claude/plotune`); it is never edited by hand.
 
 What it holds: the plugin manifest (homepage set to the public docs), the MCP config, every skill,
-the JSON references, schemas and examples the skills cite, the Markdown docs, the PNG assets, the
+the JSON references, schemas and examples the skills cite, the Markdown docs, the listing icon
+(.claude-plugin/icon.png, where the directory reads it), the
 changelog, the repository LICENSE, and a README from tools/claude-directory/README.md with {version}
-filled in. The skills are unchanged: their local-workspace and AI-pool steps are already optional
-("where available") and need the full plugin from the Plotune marketplace.
+filled in. Text marked <!-- full-plugin-only --> ... <!-- /full-plugin-only --> (the local-workspace steps that
+need scripts, templates or migrations) is left out, and the build refuses any other text that names those folders.
 
 Usage:
     python tools/build_claude_directory.py [--check] [repo-root]
@@ -20,6 +21,7 @@ Usage:
 """
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -33,7 +35,7 @@ HOMEPAGE = "https://www.plotune.net/docs/mcp"
 COPIED = [
     (".mcp.json", {".json"}),
     ("skills", {".md"}),
-    ("assets", {".png"}),
+    (".claude-plugin/icon.png", {".png"}),
     ("references", {".json", ".md"}),
     ("schema", {".json"}),
     ("docs", {".md"}),
@@ -43,6 +45,11 @@ COPIED = [
 MANIFEST_FIELDS = {"name", "version", "description", "author", "keywords", "skills", "mcpServers", "displayName",
                    "homepage", "repository", "license", "icon", "privacyPolicyUrl"}
 REFUSED_NAMES = {"claude.md", "claude.local.md", "agents.md"}
+# Text between these markers needs the full plugin (local scripts, templates, migrations) and is left out.
+FULL_ONLY = re.compile(r"^<!-- full-plugin-only -->\n.*?\n<!-- /full-plugin-only -->\n|<!-- full-plugin-only -->.*?<!-- /full-plugin-only -->",
+                       re.S | re.M)
+# The edition ships none of these, so its text must not name them.
+LEFT_OUT = re.compile(r"\b(scripts|templates|migrations)/|full-plugin-only")
 
 
 class DirectoryError(Exception):
@@ -70,6 +77,12 @@ def _checked(path: Path, rel: str, suffixes: set) -> bytes:
             raise DirectoryError(f"{rel}: not UTF-8") from exc
         if "\x00" in text:
             raise DirectoryError(f"{rel}: contains a NUL byte")
+        text = FULL_ONLY.sub("", text)
+        found = None if rel == "CHANGELOG.md" else LEFT_OUT.search(text)  # history may name old files
+        if found:
+            raise DirectoryError(f"{rel}: names {found.group(0)!r}, which the directory edition does not ship "
+                                 "(mark that text <!-- full-plugin-only --> ... <!-- /full-plugin-only -->)")
+        data = text.encode("utf-8")
     return data
 
 

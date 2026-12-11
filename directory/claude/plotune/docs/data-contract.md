@@ -41,14 +41,10 @@ Computed dashboards such as verification summaries, readiness or maturity aggreg
 - `review_findings` references an existing engineering record and exact revision (if revisioned). A model-generated finding is a candidate, not an automatic nonconformance. Keep sources, check ID, severity and review disposition. Closure requires documented resolution, never a fabricated PASS.
 - `change_requests` captures user-owned proposal, owner decision and lifecycle; `change_impacts` stores each impacted target independently, including exact requirement revision and evidence/disposition. A change can be authorized while re-verification remains open. Track changed scope against baseline snapshots without rewriting Frozen members. Use normal audit entries for state and decision changes.
 - `standards_profiles` records user-selected standard/edition, actual product scope and tailoring. The package contains no customer-standard approval, default ASIL, copied normative standard text, certification claim or automated ASPICE assessment.
-- Read-only `scripts/review.py` checks structure/typed links, shows exact-revision verification coverage and traverses candidate change impacts for local SQLite/CSV. Its diagnostic output **never creates findings or approval/evidence rows**; responsible reviewers make semantic and safety judgments.
 - Existing 1.0.0 databases remain authoritative. The 1.1.0 extension is additive; `docs/schema-upgrade.md` governs explicit backup, dry-run and verified adoption. Existing RMS/Sheets may map their own objects without physically adding these tables.
 
 ## Implementations
 
 - **Plotune RMS**: Resolve actual authenticated project and available API; map fields to native schema, do not invent an endpoint.
-- **Google Sheets**: Import/copy `templates/google-sheets/Plotune-Requirements-Blank.xlsx` as a *new* user-owned workbook. Confirm no existing workspace should be retained before creating. Read back tab names/headers and store its actual URL in the user's workspace manifest.
-- **SQLite**: Apply `templates/sqlite/schema.sql` to a new DB; enable foreign keys on each connection. Use transactions. SQLite triggers protect frozen baselines; the caller must still enforce requirement revision and hierarchy validations.
-- **CSV**: Use `templates/csv/*.csv` in a dedicated path. Atomic per-file replace and audit append with backup; no cross-file transaction guarantee. Validate before and after writes. Promote to SQLite for many agents and concurrent writes.
 
 Schema evolution: bump `schema_version` and provide explicit migration for breaking changes; no silent truncation of columns, status names, historical snapshots or sources. Export destination = secondary copy, not a new co-authoritative writer.

@@ -1,6 +1,6 @@
 # Plotune
 
-Version 0.1.4. Connects Claude to Plotune through **one** remote MCP server, the Plotune gateway at `https://mcp.plotune.net/mcp` (registered by this plugin's `.mcp.json` as `plotune`): requirements (RMS), event history and analytics (Stream), and cloud sessions on Nexus Edges with their test devices (Nexus). It is the same server as the Plotune connector in the Claude directory.
+Version 0.1.5. Connects Claude to Plotune through **one** remote MCP server, the Plotune gateway at `https://mcp.plotune.net/mcp` (registered by this plugin's `.mcp.json` as `plotune`): requirements (RMS), event history and analytics (Stream), and cloud sessions on Nexus Edges with their test devices (Nexus). It is the same server as the Plotune connector in the Claude directory.
 
 ## What it does, sends and fetches
 
@@ -30,6 +30,6 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 
 ## Directory edition
 
-This folder is generated from `plugins/plotune` by `tools/build_claude_directory.py` and is never edited by hand. It leaves out what the full plugin adds for local use: the scripts, schema templates and migrations for a local SQLite, CSV or Google Sheets requirements workspace, and the hook that meters subagent calls for the optional AI pool of `requirements-cycle`. The skills mention those steps as optional; with this edition, use Plotune RMS through the connector. The full plugin is in the Plotune marketplace: https://github.com/plotune/plotune-plugins.
+This folder is generated from `plugins/plotune` by `tools/build_claude_directory.py` and is never edited by hand. It leaves out what the full plugin adds for local use: the scripts, schema templates and migrations for a local SQLite, CSV or Google Sheets requirements workspace. The skills mention those steps as optional; with this edition, use Plotune RMS through the connector. The full plugin is in the Plotune marketplace: https://github.com/plotune/plotune-plugins.
 
 Documentation: https://www.plotune.net/docs/mcp. Support: contact@plotune.net. License: Apache-2.0.
