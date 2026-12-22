@@ -4,6 +4,16 @@ Plugin marketplace for [Plotune](https://www.plotune.net). It packages each plug
 
 > **Trust notice.** Plugins can ship scripts your agent may run and MCP servers that reach external services or hardware. Install only what you trust, read what a plugin contains first, and see [SECURITY.md](SECURITY.md).
 
+## The Plotune MCP server
+
+Plotune is for engineers who build and test electronics and hardware. It links each requirement to the test that checks it and to the bench data behind the result. Its MCP server lets an AI assistant such as Claude or ChatGPT find past test runs, see which requirements are verified, failed or not verified, query device event history, and run tests on real hardware through a Nexus Edge device.
+
+- **Server URL:** `https://mcp.plotune.net/mcp` (remote, streamable HTTP). Sign in through OAuth and choose Read only or Full access.
+- **MCP Registry name:** `net.plotune/plotune`
+- **Docs:** <https://www.plotune.net/docs/mcp>
+- **Price:** free plan with 300 credits a month, no credit card. Nexus hardware is priced separately.
+- **Contact:** contact@plotune.net
+
 ## Plugins
 
 | Plugin | Version | What it does |
@@ -15,7 +25,7 @@ Plugin marketplace for [Plotune](https://www.plotune.net). It packages each plug
 
 ## Install and update
 
-Users add the marketplace once per tool, then install the plugins they want. While this repository is private, every command below needs Git access to it (for example `gh auth login`). A new release reaches you when you update (see each tool below); releases are announced as [GitHub Releases](../../releases) tagged `<plugin>--v<version>`.
+Users add the marketplace once per tool, then install the plugins they want. A new release reaches you when you update (see each tool below); releases are announced as [GitHub Releases](../../releases) tagged `<plugin>--v<version>`.
 
 | Tool | Status |
 |---|---|
@@ -80,7 +90,7 @@ opencode plugin add    "git+https://github.com/plotune/plotune-plugins.git#plotu
 opencode plugin remove "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v0.2.0::path:plugins/plotune-stream"
 ```
 
-Notes: OpenCode's `plugin check` / `plugin update` did not recognise these Git entries in testing, and re-adding a moving branch stays on the cached version, so use tags. The adapter registers skills only; add MCP servers yourself in `opencode.json` (for `plotune`: a remote server at `https://mcp.plotune.net/mcp`). Tested with OpenCode 2.2.5: installing all three plugins from their GitHub release tags registered all 37 skills, and the tag-to-tag update flow was tested against a local clone. While the repository is private, OpenCode needs your Git credentials.
+Notes: OpenCode's `plugin check` / `plugin update` did not recognise these Git entries in testing, and re-adding a moving branch stays on the cached version, so use tags. The adapter registers skills only; add MCP servers yourself in `opencode.json` (for `plotune`: a remote server at `https://mcp.plotune.net/mcp`). Tested with OpenCode 2.2.5: installing all three plugins from their GitHub release tags registered all 37 skills, and the tag-to-tag update flow was tested against a local clone.
 
 ## How releases work
 
