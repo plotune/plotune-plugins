@@ -12,9 +12,9 @@ Or see the [marketplace README](../../README.md) for Claude Code, Copilot CLI, C
 
 ## What the connector's tools can do
 
-The plugin's skills call the Plotune server's tools. With **Full access** (and the right role in the workspace), those tools can do the following. With **Read only**, only the reading tools and the Stream analysis tools are offered; none of the tools below that send, delete or change access are. Claude asks before each tool that is not read-only, and the tools that delete, revoke access, run shell commands or send to hardware are also marked destructive.
+The plugin's skills call the Plotune server's tools. With **Full access** (and the right role in the workspace), those tools can do the following. With **Read only**, only the reading tools, the Stream analysis tools and Nexus workspace file links are offered; none of the tools below that send, delete or change access are. Claude asks before each tool that is not read-only, and the tools that delete, revoke access, run shell commands or send to hardware are also marked destructive.
 
-- **Send to hardware and other systems.** Send CAN frames, CAN messages from a DBC file and periodic CAN traffic; send bytes on UART and serial ports; send UDS diagnostic requests to a vehicle or ECU; write XCP calibration values and stimulate XCP signals; publish DDS messages; run test sequences. On a Nexus Edge or machine, `nexus_exec` runs shell commands (as an unprivileged user, or as root for Owners and Admins), and `nexus_start_container` starts containers in a session.
+- **Send to hardware and other systems.** Send CAN frames, CAN messages from a DBC file and periodic CAN traffic; send bytes on UART and serial ports; send UDS diagnostic requests to a vehicle or ECU; write XCP calibration values and stimulate XCP signals; publish DDS messages; ramp XCP calibrations, DBC signals and DDS topics, and inject faults on DDS topics (`ramp_value`, `dds_ramp`, `dds_fault_inject`); run test sequences. On a Nexus Edge or machine, `nexus_exec` runs shell commands (as an unprivileged user, or as root for Owners and Admins), and `nexus_start_container` starts containers in a session.
 - **Send data to outside URLs.** `webhooks_create` and `webhooks_update` forward the project's captured events to an HTTPS URL that an Owner or Admin chooses; `webhook_test` sends one sample event to it now.
 - **Publish and share.** Create and change Stream dashboards, insights and actions, and RMS records (requirements, test cases, test runs, traceability), visible to the project's members. Approvers can freeze baselines.
 - **Delete.** Delete dashboards (one or many), dashboard tiles, insights, actions and webhooks; remove traceability links; delete files in the Nexus session workspace; remove container images; delete virtual CAN interfaces.
@@ -27,16 +27,15 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 |---|---|
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history through the gateway, analysis jobs, and which tools need your confirmation. |
-| `nexus-cloud-orientation` | Cloud Nexus sessions: find an Edge, start and poll a session, device tools, long work as jobs, and stopping the session. Hardware-actuating tools are confirmed every time. |
 | 13 requirements skills | `agent-execution`, `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `lead-task-tracking`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`. |
 
 ## What is bundled, and from where
 
-The requirements skills and what they depend on (`scripts/`, `schema/`, `templates/`, `migrations/`, `docs/`, `examples/` and the AI-pool `hooks/`) are **copies of [`plotune-requirements`](../plotune-requirements)**, which stays the only place to edit them. `tools/bundles.json` declares the copied paths and `python tools/sync_bundles.py` refreshes them (`--check` fails when a copy differs). Do not edit those paths here.
+The requirements skills and what they depend on (`scripts/`, `schema/`, `templates/`, `migrations/`, `docs/` and `examples/`) are **copies of [`plotune-requirements`](../plotune-requirements)**, which stays the only place to edit them. `tools/bundles.json` declares the copied paths and `python tools/sync_bundles.py` refreshes them (`--check` fails when a copy differs). Do not edit those paths here.
 
 Not bundled: the appliance skills of `plotune-nexus` (they target a per-device URL and the old, unprefixed tool names), and the requirements plugin's own `tests/` and `evals/`.
 
-The bundled hook only records subagent calls when you have an `ai-pool.json`, as in `plotune-requirements`. Do not install `plotune` and `plotune-requirements` together: the same skills and the same hook would be present twice.
+Do not install `plotune` and `plotune-requirements` together: the same skills would be present twice.
 
 ## Tool names
 

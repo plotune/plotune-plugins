@@ -17,7 +17,7 @@ The workspace, **not this plugin and not any maintainer's workbook**, is the aut
 
 ## Portable contract
 
-Source definitions: `schema/data-model.json`, `schema/workspace.schema.json` and `docs/data-contract.md`. Blank backend templates: `templates/google-sheets/Plotune-Requirements-Blank.xlsx`, `templates/sqlite/schema.sql`, `templates/csv/*.csv`, `templates/workspace.example.json`. The 1.1.0 extension adds `review_findings`, `change_requests`, `change_impacts` and `standards_profiles` (all blank).
+Source definitions: `schema/data-model.json`, `schema/workspace.schema.json` and `docs/data-contract.md`.<!-- full-plugin-only --> Blank backend templates: `templates/google-sheets/Plotune-Requirements-Blank.xlsx`, `templates/sqlite/schema.sql`, `templates/csv/*.csv`, `templates/workspace.example.json`.<!-- /full-plugin-only --> The 1.1.0 extension adds `review_findings`, `change_requests`, `change_impacts` and `standards_profiles` (all blank).
 
 - **One canonical writable store per workspace**. Alternate formats are read-only exports or explicit, reconciled imports until cutover. Every record has a stable ID; normative requirement changes increase revision, preserving past versions/audit and baseline item snapshots. Track actual UTC times/actor without fabrication.
 - **Actors and Use Cases are first-class records**, connected to needs, requirements and tests through typed `traceability` edges. Requirement parent links are a **DAG with zero or more direct parents**, validated for missing IDs and cycles. Hierarchy level is derived and never a maturity label.
@@ -37,7 +37,7 @@ Source definitions: `schema/data-model.json`, `schema/workspace.schema.json` and
 
 ## Adoption of continuous review schema 1.1.0
 
-A live user-owned 1.0.0 workspace remains authoritative and usable for read-only checks. Do not silently reinitialize it or treat its missing new tables as defects in the user's product. When the user authorizes persistent review/change tracking, inspect actual source schema and use `docs/schema-upgrade.md`: propose/dry-run an additive migration, backup and readback. Packaged `migrations/sqlite-1.0.0-to-1.1.0.sql` and `scripts/workspace.py migrate` support local storage; Sheets/RMS require inspected, permissioned schema mapping. If migration is unavailable, present proposed findings/change requests without claiming persistence. A project can use its own compatible review/issue model rather than literally creating our tables.
+A live user-owned 1.0.0 workspace remains authoritative and usable for read-only checks. Do not silently reinitialize it or treat its missing new tables as defects in the user's product. When the user authorizes persistent review/change tracking, inspect actual source schema and use `docs/schema-upgrade.md`: propose/dry-run an additive migration, backup and readback. <!-- full-plugin-only -->Packaged `migrations/sqlite-1.0.0-to-1.1.0.sql` and `scripts/workspace.py migrate` support local storage; <!-- /full-plugin-only -->Sheets/RMS require inspected, permissioned schema mapping. If migration is unavailable, present proposed findings/change requests without claiming persistence. A project can use its own compatible review/issue model rather than literally creating our tables.
 
 ## Migration and interoperability
 

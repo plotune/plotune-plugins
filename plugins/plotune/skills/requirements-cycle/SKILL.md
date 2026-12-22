@@ -32,7 +32,6 @@ The plan states:
 - **Cost and visibility:** limits in units the Orchestrator can count (iterations, agents started, long runs), not estimated cost: the user reads actual usage at checkpoints and decides. For each role, how its progress is visible: where its output lands and who confirms it. A role whose work cannot be followed is re-planned before it is spawned.
 - **Long-running work:** which end-to-end runs, CI waits and other external processes may run, and the bound on each (time or number of runs).
 - **Iteration size:** how much one Designer pass may produce before Verify reviews it (requirements, test cases, open decisions). If the user sets none, the Orchestrator proposes one small enough for one Verify review pass and says so; a larger delta is split into several iterations.
-- **AI pool:** the entries (runtime, model, effort, context limit) the roles may draw calls from, and the budget for calls, tokens and cost, overall and per role, with `over_budget` set to `reject` or `warn` by the Orchestrator. These come from the user's pool config; the plugin ships no model names or prices.
 - **Staffing timeline:** when each role is first needed, what it waits on, and when it is released. A role is spawned when its work is due and not before, so nothing sits idle; roles whose work does not depend on each other run in parallel. A role keeps its context only where that helps (the Independent reviewer always starts fresh).
 - **Shared resources** (platform services, simulators and compute, test equipment, devices, people): for each, who uses it and when, how access is arranged (a lock or queue the user designs, or the Orchestrator's own proposal if the user has none), and what it costs in time or money when that is knowable.
 - **The Orchestrator's own plan** for running the loop with those resources, including what it expects to need from the user.
@@ -57,7 +56,7 @@ It owns no V step and authors no requirement text, code or test result, but it i
 | 8 | System test | Verify | |
 | 9 | Acceptance test | Verify | the user's help is needed most here |
 
-Role contracts: `roles/designer.md`, `roles/build.md`, `roles/verify.md`. Designer, Build and Verify may draw stateless calls from the AI pool when distributing work helps (`roles/pool.md`); none is required to. Build decides itself whether to split its work, and always runs the **Independent reviewer** (defined in `roles/build.md`).
+Role contracts: `roles/designer.md`, `roles/build.md`, `roles/verify.md`. Build decides itself whether to split its work, and always runs the **Independent reviewer** (defined in `roles/build.md`).
 
 Maturity levels come from the project's own process definition. This skill invents none.
 
@@ -122,14 +121,6 @@ The loop stops by itself in **two** cases and goes to the user:
 
 There are no iteration caps. The user may also stop at any moment ("that is enough"). Then the Orchestrator stops dispatching, tells running roles to stop where the host allows, records open work truthfully per level and per record, leaves Drafts as Drafts, approves and freezes nothing further, and reports the state. Do not promise work after the reply.
 
-## AI pool
-
-AI is a resource here, not a staff of sub-roles. A role draws a call from the pool when distributing work helps and is never required to. Every call goes through `scripts/pool.py`, which runs it as a fresh stateless process, checks the budget first and writes the ledger itself. The numbers therefore never come from an agent's own report: at checkpoints the Orchestrator reports usage from the ledger summary (calls, tokens, cost, by entry and role, against the budget) and flags anomalies, so the user can follow the spend without reading every call.
-
-Once the Orchestrator has defined a pool, it governs every AI call the roles make, whichever host runs them. A host's own subagent tool is neither forbidden nor exempt: its calls count toward the pool. Before using one, a role asks `scripts/pool.py check`; if the pool has no budget, it does the work itself. Where a host hook already meters the call (the plugin ships one for Claude Code), nothing more is needed; otherwise the role adds a row with `scripts/pool.py record` afterwards. Where the host has a command-line runtime of its own, prefer routing work through `pool.py run`, which measures it. Only a host hook or the wrapper can measure or enforce anything; on a host without one, the rule rests on the roles following it. The ledger therefore marks where each number came from (wrapper, host hook or self-reported), and the Orchestrator's report keeps measured and self-reported totals apart.
-
-Running out of budget stops nothing. In `reject` mode the wrapper refuses the call without running it (in `warn` mode it runs and flags it, for the Orchestrator to review); the role then does the work itself, or waits if the work really needs the call and the Orchestrator says wait. Usage a runtime does not report is recorded as unknown, never estimated. Details and the config format are in `roles/pool.md`.
-
 ## Roles on other runtimes
 
 A role may run where this plugin is not installed, for example on another agent runtime. Two things then differ, and the packet says which apply:
@@ -137,7 +128,7 @@ A role may run where this plugin is not installed, for example on another agent 
 - **It cannot load skills.** The packet names the files to read first by path, relative to the plugin root: the role's file in `roles/` and each skill's `SKILL.md` it needs, in the order to read them. Point, do not paste, as for every packet.
 - **It cannot reach the requirements workspace.** The role reads the context the Orchestrator exported for it and returns its drafts as a file in the handoff format (`roles/file-handoff.md`, `schema/handoff-records.schema.json`). The Orchestrator checks the file, imports it as Drafts with the authoring role recorded in each reason, and reports what was imported and what was not. Import in the largest batches the workspace offers; where it has no batch operation for a record kind, import one by one, and whatever is not imported stays open work in the report, never silently dropped.
 
-A role that cannot spawn helpers cannot run Build's Independent reviewer; the Orchestrator runs it instead (`roles/build.md`). A role that keeps context between messages is a standing role, not a pool call (`roles/pool.md`).
+A role that cannot spawn helpers cannot run Build's Independent reviewer; the Orchestrator runs it instead (`roles/build.md`).
 
 ## Measurements and gates
 

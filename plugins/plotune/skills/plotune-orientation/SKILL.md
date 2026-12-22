@@ -5,7 +5,7 @@ description: Use first whenever a task touches Plotune through the plotune MCP s
 
 # Plotune orientation
 
-One connection, three products. The `plotune` MCP server (`https://mcp.plotune.net/mcp`, registered by this plugin) puts the tools of **RMS** (requirements), **Stream** (event history, dashboards, analytics) and **Nexus** (cloud sessions on Nexus Edges and the test devices attached to them) behind one sign-in. Read this skill first; then use the product skill that fits: `stream-orientation`, `nexus-cloud-orientation`, or the requirements skills (`workspace-management`, `requirements-governance`, ...).
+One connection, three products. The `plotune` MCP server (`https://mcp.plotune.net/mcp`, registered by this plugin) puts the tools of **RMS** (requirements), **Stream** (event history, dashboards, analytics) and **Nexus** (cloud sessions on Nexus Edges and the test devices attached to them) behind one sign-in. Read this skill first; then use the product skill that fits: `stream-orientation` or the requirements skills (`workspace-management`, `requirements-governance`, ...).
 
 ## 1. Connect
 
@@ -36,7 +36,7 @@ Every product tool takes an optional `project_id` (UUID).
 ## 5. Read only connections
 
 - Tools that need a write permission are **not listed** at all: RMS and Nexus writes, Stream webhooks, catalog and dashboard changes.
-- **Stream analysis tools are still listed** (`events_aggregate`, the funnel, retention, lifecycle, stickiness, paths and `insights_run` tools). They start analysis jobs for the caller, which is why they are not marked read-only, but they do not change project data. Treat them as reads.
+- **Stream analysis tools are still listed** (`events_aggregate` and the funnel, retention, lifecycle, stickiness, paths and trends tools). They are not marked read-only because each call starts an analysis job for the caller and uses workspace allowance; they do not change project data. `insights_run` is not listed: it replaces the insight's saved result, which the whole team sees.
 - A read-only connection cannot start a Nexus session, so it can only look at sessions that are already running.
 - If the user asks for something a read-only connection cannot do, say so and tell them to reconnect with Full access. Do not look for a workaround.
 
@@ -50,4 +50,4 @@ Every product tool takes an optional `project_id` (UUID).
 
 ## 7. Where requirements live
 
-With this plugin, Plotune RMS through the connector is the requirements store. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace and an AI-pool meter; those need the `scripts/` and `hooks/` folders of the full plugin from the Plotune marketplace. If this plugin has no `scripts/` folder (the Claude directory edition), those steps are not available: use RMS, and tell the user that local workspaces need the full plugin.
+With this plugin, Plotune RMS through the connector is the requirements store. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace; those need the full plugin from the Plotune marketplace. Without it (the Claude directory edition), those steps are not available: use RMS, and tell the user that local workspaces need the full plugin.

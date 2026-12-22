@@ -12,4 +12,10 @@
 
 ## 0.10.1 — Release marker for the requirements-cycle skill, AI pool and Claude Code pool hook; no functional change since 0.10.0
 
-## 0.11.0 — requirements-cycle: roles on other runtimes (brief by path, file-handoff format and schema, Orchestrator runs the Independent reviewer for an external Build), team plan asks for runtime, cost ceiling, progress visibility and iteration size, grouped owner decisions, declared parameters, privileged runs, gates stay with Verify, instrument self-check before gating runs, standing roles outside the AI pool (issue #13). Progress counts only what the checking role accepted or a status lookup shows, never a role's own report; long-running work is bounded in the team plan and no agent waits idle; plan limits are countable units and the user reads actual usage at checkpoints; roles report what exists and where to check it, and may stop as a valid result.
+## 0.10.2 — requirements-cycle pool.md: the Claude Code hook ships only with the full plugin; editions without hooks have neither it nor its script
+
+## 0.10.3 — Removed the Claude Code hook (hooks/hooks.json and scripts/pool_hook.py): the AI pool meters through pool.py run and pool.py record only.
+
+## 0.10.4 — Removed the AI pool from requirements-cycle (roles/pool.md, scripts/pool.py and its tests): roles use the host's own subagents directly, with no external meter or other AI runtimes. Steps that need local scripts, templates or migrations are marked <!-- full-plugin-only --> so editions without them leave those steps out.
+
+## 0.11.0 — requirements-cycle: roles on other runtimes (brief by path, file-handoff format and schema, Orchestrator runs the Independent reviewer for an external Build); team plan states runtime, countable limits, progress visibility, long-running work and iteration size; grouped owner decisions, declared parameters, privileged runs, gates stay with Verify, instrument self-check before gating runs (issue #13). Progress counts only what the checking role accepted or a status lookup shows, never a role's own report; roles may stop as a valid result.

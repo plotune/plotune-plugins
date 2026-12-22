@@ -26,11 +26,10 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 |---|---|
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history, analysis jobs, and which tools need your confirmation. |
-| `nexus-cloud-orientation` | Cloud Nexus sessions: find an Edge, start and poll a session, device tools, long work as jobs, and stopping the session. Tools that actuate hardware are confirmed every time. |
 | 13 requirements skills | `agent-execution`, `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `lead-task-tracking`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`: discovery, review, governance, change impact and verification of requirements, with Plotune RMS as the store. |
 
 ## Directory edition
 
-This folder is generated from `plugins/plotune` by `tools/build_claude_directory.py` and is never edited by hand. It leaves out what the full plugin adds for local use: the scripts, schema templates and migrations for a local SQLite, CSV or Google Sheets requirements workspace, and the hook that meters subagent calls for the optional AI pool of `requirements-cycle`. The skills mention those steps as optional; with this edition, use Plotune RMS through the connector. The full plugin is in the Plotune marketplace: https://github.com/plotune/plotune-plugins.
+This folder is generated from `plugins/plotune` by `tools/build_claude_directory.py` and is never edited by hand. It leaves out what the full plugin adds for local use: the scripts, schema templates and migrations for a local SQLite, CSV or Google Sheets requirements workspace. The skills mention those steps as optional; with this edition, use Plotune RMS through the connector. The full plugin is in the Plotune marketplace: https://github.com/plotune/plotune-plugins.
 
 Documentation: https://www.plotune.net/docs/mcp. Support: contact@plotune.net. License: Apache-2.0.

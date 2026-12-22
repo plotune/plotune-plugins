@@ -4,4 +4,12 @@
 
 ## 0.1.1 — plotune-orientation: RMS is the requirements store; local workspaces and the AI pool need the full plugin (the Claude directory edition has no scripts/).
 
-## 0.1.2 — Bundles plotune-requirements 0.11.0 (requirements-cycle findings from issue #13).
+## 0.1.2 — follow the gateway after the OpenAI review of 2026-11-28: test sequences stay, and every step type has a tool of its own (`ramp_value`, `wait_measurement`, `wait_duration`, `dds_ramp`, `dds_assert`, `dds_causal_wait`, `dds_fault_inject`, `dds_record_and_assert`), described in nexus-cloud-orientation; stopping work, containers and watch restarts are destructive; `insights_run` replaces a shared result, so it is not a read; `nexus_exec` described as it runs; this connection offers no firmware flashing. The OpenAI package leaves out `scripts/pool_hook.py` (hooks only), and the bundled `pool.md` says the hook ships only with the full plugin; its negative case 1 no longer depends on the connection mode. gateway-tools.json from the monorepo catalog at 82bd4a5 (main, #316).
+
+## 0.1.3 — nexus-cloud-orientation: run_test_sequence's definition schema lists every step type; describe_test_sequence_steps is no longer offered through mcp.plotune.net (OpenAI review, 6.2b). gateway-tools.json from the monorepo catalog at d94d1bc (main, #329; 297 tools).
+
+## 0.1.4 — Removed the nexus-cloud-orientation skill: it repeated the gateway's own Nexus instructions and added rules the product does not have (that flashing is not offered, that confirmations cannot be skipped, conditions on nexus_exec). The requirements and V-cycle skills never used it. Also removed the AI-pool hook (hooks/hooks.json and scripts/pool_hook.py), bundled from plotune-requirements 0.10.3.
+
+## 0.1.5 — Claude directory listing icon moves to .claude-plugin/icon.png (the directory reads it there); the directory edition no longer ships assets/. Removed the AI pool from the bundled requirements-cycle skill (roles/pool.md, scripts/pool.py), from plotune-requirements 0.10.4. The directory edition leaves out the local-workspace steps that need scripts, templates or migrations (marked full-plugin-only), and its build refuses text that names those folders.
+
+## 0.1.6 — requirements-cycle follows plotune-requirements 0.11.0: roles on other runtimes, file handoff format, confirmed progress, declared parameters and measurement rules.
