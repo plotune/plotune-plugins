@@ -17,3 +17,5 @@
 ## 0.10.3 — Removed the Claude Code hook (hooks/hooks.json and scripts/pool_hook.py): the AI pool meters through pool.py run and pool.py record only.
 
 ## 0.10.4 — Removed the AI pool from requirements-cycle (roles/pool.md, scripts/pool.py and its tests): roles use the host's own subagents directly, with no external meter or other AI runtimes. Steps that need local scripts, templates or migrations are marked <!-- full-plugin-only --> so editions without them leave those steps out.
+
+## 0.11.0 — requirements-cycle: roles on other runtimes (brief by path, file-handoff format and schema, Orchestrator runs the Independent reviewer for an external Build); team plan states runtime, countable limits, progress visibility, long-running work and iteration size; grouped owner decisions, declared parameters, privileged runs, gates stay with Verify, instrument self-check before gating runs (issue #13). Progress counts only what the checking role accepted or a status lookup shows, never a role's own report; roles may stop as a valid result.
