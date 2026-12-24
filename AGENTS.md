@@ -47,7 +47,7 @@ claude plugin validate .
 
 ## Conventions
 
-- **`plotune` bundles `plotune-requirements`.** A change to a bundled path of the source plugin changes the `plotune` copy too: run `python tools/sync_bundles.py` and bump both plugins (`plotune-requirements` for the source change, `plotune` for the copy). `plotune`'s own skills (`plotune-orientation`, `stream-orientation`) use gateway tool names only; `tools/check_gateway_tools.py` enforces it. After a catalog change in the monorepo, regenerate `gateway-tools.json` and review the diff.
+- **`plotune` bundles `plotune-requirements`.** A change to a bundled path of the source plugin changes the `plotune` copy too: run `python tools/sync_bundles.py` and bump both plugins (`plotune-requirements` for the source change, `plotune` for the copy). `plotune`'s own skills (`plotune-orientation`, `stream-orientation`, `pltx-recordings`) use gateway tool names only; `tools/check_gateway_tools.py` enforces it. After a catalog change in the monorepo, regenerate `gateway-tools.json` and review the diff.
 - **`plotune-nexus` is edited here.** The copy in the monorepo (`products/nexus/plotune-nexus-plugin`) is not its source; do not carry changes from there without comparing.
 - **Directory edition text.** `directory/claude/plotune` ships no scripts, templates or migrations. Wrap any skill or doc text that needs them in `<!-- full-plugin-only -->` … `<!-- /full-plugin-only -->`; `tools/build_claude_directory.py` leaves it out and refuses other text that names those folders.
 - Plugin `name` equals its directory name, kebab-case. Display names ("Plotune Nexus") go in `displayName` / `interface.displayName`; changing `name` breaks installs.
