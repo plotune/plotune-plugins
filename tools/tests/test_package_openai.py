@@ -65,8 +65,7 @@ def make_tree(root: Path) -> Path:
                 "privacyPolicyURL": "https://example.com/privacy", "termsOfServiceURL": "https://example.com/terms",
                 "composerIcon": "./assets/icon.png", "logo": "./assets/logo.png"},
             "onboardingSkill": "./skills/get-started/SKILL.md",
-            "review": {"test_cases": {"positive": [pos] * 5, "negative": [neg] * 3},
-                       "demo_recording_url": "https://example.com/demo"}}}})
+            "review": {"test_cases": {"positive": [pos] * 5, "negative": [neg] * 3}}}}})
     return root
 
 
@@ -123,19 +122,19 @@ class PackageOpenAITest(unittest.TestCase):
         errors, warnings = package_openai.validate(self.build())
         self.assertEqual((errors, warnings), ([], []))
 
-    def test_missing_owner_items_are_warnings_not_errors(self):
-        def strip(d):
-            o = d["extensions"]["com.openai"]
-            o["interface"].pop("termsOfServiceURL")
-            o["review"].pop("demo_recording_url")
-            o["review"]["test_cases"]["positive"] = o["review"]["test_cases"]["positive"][:4]
+    def test_missing_terms_url_is_a_warning_not_an_error(self):
         p = self.root / "plugins/demo/.openai-plugin/plugin.json"
-        d = json.loads(p.read_text()); strip(d); write(p, d)
+        d = json.loads(p.read_text())
+        d["extensions"]["com.openai"]["interface"].pop("termsOfServiceURL"); write(p, d)
         errors, warnings = package_openai.validate(self.build())
         self.assertEqual(errors, [])
-        text = "\n".join(warnings)
-        for needle in ("termsOfServiceURL", "demo_recording_url", "5 positive"):
-            self.assertIn(needle, text)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("termsOfServiceURL", warnings[0])
+
+    def test_first_submission_review_material_is_not_asked_for(self):
+        p = self.root / "plugins/demo/.openai-plugin/plugin.json"
+        d = json.loads(p.read_text()); d["extensions"]["com.openai"].pop("review"); write(p, d)
+        self.assertEqual(package_openai.validate(self.build()), ([], []))
 
     def test_validate_rejects_a_package_with_hooks(self):
         path = self.build()
