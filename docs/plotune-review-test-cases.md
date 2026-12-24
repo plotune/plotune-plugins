@@ -1,8 +1,8 @@
 # Plotune plugin: starter prompts and review test cases
 
-For the OpenAI plugin submission form (5 positive and 3 negative cases, with expected responses), for Anthropic's directory review, and for anyone re-testing the `plotune` plugin by hand. The five positive and three negative cases marked **(form)** are also in `plugins/plotune/.openai-plugin/plugin.json` under `extensions.com.openai.review.test_cases`; `tools/tests/test_package_openai.py` keeps the two in step. The expected behaviour comes from the gateway design (`platform/docs/architecture/mcp-gateway.md` in the monorepo: sections 3, 6.1 and 7) and the plugin's own skills (`plotune-orientation`, `stream-orientation`, `requirements-governance`). Every tool name exists in `plugins/plotune/references/gateway-tools.json`.
+For anyone re-testing the `plotune` plugin by hand. The five positive and three negative cases marked **(form)** went with the first OpenAI submission and are also in `plugins/plotune/.openai-plugin/plugin.json` under `extensions.com.openai.review.test_cases`; `tools/tests/test_package_openai.py` keeps the two in step. The expected behaviour comes from the gateway design (`platform/docs/architecture/mcp-gateway.md` in the monorepo: sections 3, 6.1 and 7) and the plugin's own skills (`plotune-orientation`, `stream-orientation`, `requirements-governance`). Every tool name exists in `plugins/plotune/references/gateway-tools.json`.
 
-Run every case yourself on each surface you submit for, with a demo account that has sample data (OpenAI asks for this). Reviewer credentials go in the submission dashboard, never in the package or this repository.
+OpenAI has approved the plugin. **First submission only, not needed for an update (owner, 2026-12-24):** a demo recording, preparing a demo account, and running these cases on every surface. For an update, see [the plugin README](../plugins/plotune/README.md#openai-plugin-directory).
 
 ## Starter prompts (shown to users)
 

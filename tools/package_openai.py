@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and validate the OpenAI plugin submission ZIP of a plugin. Standard library only.
+"""Build and validate the OpenAI plugin ZIP of a plugin. Standard library only.
 
 OpenAI's "Agent Plugins" ZIP has `plugin.json`, `mcp.json`, `skills/` and `assets/` at its root
 (https://developers.openai.com/plugins/deploy/submission). This repository keeps one body per plugin with a
@@ -16,8 +16,7 @@ Shipped: plugin.json, mcp.json and everything under the plugin directory except 
 `hooks/`, `evals/`, `tests/`, `node_modules/`, `dist/`, `index.js`, `package.json`, `README.md`,
 `CHANGELOG.md`, `__pycache__` and `*.pyc`. The ZIP is deterministic (sorted, fixed timestamps).
 
-Errors fail the command; warnings list what the owner must still supply in the submission (terms URL,
-demo recording, the 5 positive and 3 negative test cases). `--strict` turns warnings into failures.
+Errors fail the command; a missing terms URL is a warning. `--strict` turns warnings into failures.
 
 Usage:
     python tools/package_openai.py <plugin> [--root .] [--out dist] [--strict]
@@ -242,16 +241,8 @@ def validate(zip_path: Path):
                             errors.append(f"{label}: larger than 5 MiB")
             openai = manifest.get("extensions", {}).get("com.openai", {})
             iface = openai.get("interface", {}) if isinstance(openai, dict) else {}
-            review = openai.get("review", {}) if isinstance(openai, dict) else {}
-            cases = review.get("test_cases", {}) if isinstance(review, dict) else {}
             if not iface.get("termsOfServiceURL"):
                 warnings.append("interface.termsOfServiceURL is missing (required for MCP review)")
-            if not review.get("demo_recording_url"):
-                warnings.append("review.demo_recording_url is missing (required for MCP review)")
-            for kind, need in (("positive", 5), ("negative", 3)):
-                have = len(cases.get(kind, [])) if isinstance(cases, dict) and isinstance(cases.get(kind), list) else 0
-                if have < need:
-                    warnings.append(f"review.test_cases: initial MCP review needs {need} {kind} cases, found {have}")
     return errors, warnings
 
 

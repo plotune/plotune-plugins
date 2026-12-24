@@ -44,10 +44,10 @@ Do not install `plotune` and `plotune-requirements` together: the same skills wo
 
 ## OpenAI plugin directory
 
-`.openai-plugin/plugin.json` is the manifest for OpenAI's plugin submission (Agent Plugins schema; listing fields, starter prompts, onboarding skill and the review test cases live under `extensions.com.openai`). It sits in a hidden folder because a root `plugin.json` would shadow the Claude manifest in tools that read a root manifest first. Build and validate the upload with:
+`.openai-plugin/plugin.json` is the manifest of the OpenAI plugin (Agent Plugins schema; listing fields, starter prompts, onboarding skill and the review test cases live under `extensions.com.openai`). It sits in a hidden folder because a root `plugin.json` would shadow the Claude manifest in tools that read a root manifest first. The plugin is approved, so a new version is an update: upload the ZIP to the existing plugin in OpenAI's dashboard and enter release notes there. Build and validate it with:
 
 ```
 python tools/package_openai.py plotune      # writes dist/plotune-<version>-openai.zip (gitignored)
 ```
 
-The script puts `plugin.json` (with `version` from the Claude manifest) and a portable `mcp.json` (`$schema`, `"type": "streamable-http"`, generated from `.mcp.json`) at the ZIP root next to `skills/`, `assets/` and the files the skills use. It leaves out `hooks/` (OpenAI cannot accept lifecycle hooks), evals, other tools' manifests and anything that looks like a secret, then validates the result. Warnings list what the owner must still enter: `termsOfServiceURL` and `demo_recording_url` (both required for MCP review). Reviewer credentials go in the submission dashboard, never in the ZIP. Test cases and starter prompts: [`docs/plotune-review-test-cases.md`](../../docs/plotune-review-test-cases.md).
+The script puts `plugin.json` (with `version` from the Claude manifest) and a portable `mcp.json` (`$schema`, `"type": "streamable-http"`, generated from `.mcp.json`) at the ZIP root next to `skills/`, `assets/` and the files the skills use. It leaves out `hooks/` (OpenAI cannot accept lifecycle hooks), evals, other tools' manifests and anything that looks like a secret, then validates the result. Reviewer credentials go in OpenAI's dashboard, never in the ZIP; keep the review account from the first submission working, because OpenAI can use it for later reviews. Test cases and starter prompts: [`docs/plotune-review-test-cases.md`](../../docs/plotune-review-test-cases.md).
