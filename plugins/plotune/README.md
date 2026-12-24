@@ -27,6 +27,7 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 |---|---|
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history through the gateway, analysis jobs, and which tools need your confirmation. |
+| `pltx-recordings` | When an agent should record or analyse measurement data as PLTX, and how: safe recording, finding an event, comparing two runs, converting CAN and MF4 logs. Works without the MCP server; uses the open-source `pltxfile` package. |
 | 13 requirements skills | `agent-execution`, `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `lead-task-tracking`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`. |
 
 ## What is bundled, and from where

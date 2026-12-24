@@ -1,6 +1,6 @@
 # Plotune
 
-Version 0.1.6. Connects Claude to Plotune through **one** remote MCP server, the Plotune gateway at `https://mcp.plotune.net/mcp` (registered by this plugin's `.mcp.json` as `plotune`): requirements (RMS), event history and analytics (Stream), and cloud sessions on Nexus Edges with their test devices (Nexus). It is the same server as the Plotune connector in the Claude directory.
+Version 0.1.7. Connects Claude to Plotune through **one** remote MCP server, the Plotune gateway at `https://mcp.plotune.net/mcp` (registered by this plugin's `.mcp.json` as `plotune`): requirements (RMS), event history and analytics (Stream), and cloud sessions on Nexus Edges with their test devices (Nexus). It is the same server as the Plotune connector in the Claude directory.
 
 ## What it does, sends and fetches
 
@@ -26,6 +26,7 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 |---|---|
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history, analysis jobs, and which tools need your confirmation. |
+| `pltx-recordings` | When an agent should record or analyse measurement data as PLTX, and how: safe recording, finding an event, comparing two runs, converting CAN and MF4 logs. Works without the MCP server; uses the open-source `pltxfile` package. |
 | 13 requirements skills | `agent-execution`, `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `lead-task-tracking`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`: discovery, review, governance, change impact and verification of requirements, with Plotune RMS as the store. |
 
 ## Directory edition

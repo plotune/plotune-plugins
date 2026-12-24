@@ -13,3 +13,5 @@
 ## 0.1.5 — Claude directory listing icon moves to .claude-plugin/icon.png (the directory reads it there); the directory edition no longer ships assets/. Removed the AI pool from the bundled requirements-cycle skill (roles/pool.md, scripts/pool.py), from plotune-requirements 0.10.4. The directory edition leaves out the local-workspace steps that need scripts, templates or migrations (marked full-plugin-only), and its build refuses text that names those folders.
 
 ## 0.1.6 — requirements-cycle follows plotune-requirements 0.11.0: roles on other runtimes, file handoff format, confirmed progress, declared parameters and measurement rules.
+
+## 0.1.7 — New skill pltx-recordings: when an agent that records or analyses measurement data should use PLTX, and how (safe recording, finding an event, comparing two runs, converting CAN and MF4 logs).
