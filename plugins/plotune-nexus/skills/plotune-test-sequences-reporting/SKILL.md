@@ -135,7 +135,7 @@ For cross-machine simulators, start with a `dds_join_session` step that binds th
 interface and lists the publisher IP as a peer; reference that session by `session_name` from DDS
 steps and recording resources. Do not rely on a DDS recording resource's `cyclonedds_uri` field:
 the current sequence recording path does not forward it to its participant — see
-[[plotune-dds-workflows]].
+the `plotune-dds-workflows` skill.
 
 ```json
 {
@@ -147,7 +147,7 @@ the current sequence recording path does not forward it to its participant — s
       "type_name": "std_msgs/msg/Float32",
       "domain_id": 0,
       "session_name": "bench",
-      "duration_seconds": 60,
+      "duration_seconds": 60
     }
   ],
   "steps": [
@@ -203,7 +203,7 @@ When the plant must be *driven* through a profile that requires feedback — a c
 a PID speed hold, a drive cycle — do not script the actuation step-by-step inside the sequence.
 Deploy a controller container that closes the loop and let the sequence record its effect.
 The controller runs on the Nexus while the simulator/plant runs on the bench host; build and
-deploy it per [[plotune-controller-simulations]] and [[plotune-gateways-containers]].
+deploy it per the `plotune-controller-simulations` skill and the `plotune-gateways-containers` skill.
 
 Pattern:
 1. `start_container(...)` the controller (host networking, `CYCLONEDDS_URI`, `--scenario ...`) — a

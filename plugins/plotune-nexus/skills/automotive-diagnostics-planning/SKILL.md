@@ -13,7 +13,7 @@ Read:
 - `../../references/automotive-domain/nexus-adoption-map.md`
 - `../../references/automotive-domain/script-catalog.md`
 
-Run script examples from the plugin package root, the directory containing `skills/`, `references/`, and `scripts/`. If script execution is restricted, do a manual best-effort review and state which script checks were not run.
+Script paths are relative to this plugin's folder; how to run them, or work without them: `../../references/automotive-domain/script-catalog.md`.
 
 ## Workflow
 

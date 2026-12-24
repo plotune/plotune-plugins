@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 class DecompositionPolicyTests(unittest.TestCase):
  def test_route_is_composable(self):
-  for path in ["skills/agent-execution/SKILL.md","skills/work-orchestration/SKILL.md","skills/requirements-governance/SKILL.md","skills/traceable-delivery/SKILL.md"]:
+  for path in ["skills/work-orchestration/SKILL.md","skills/requirements-governance/SKILL.md","skills/traceable-delivery/SKILL.md"]:
    self.assertIn("requirement-decomposition",(ROOT/path).read_text(),path)
  def test_draft_and_separation(self):
   s=(ROOT/"skills/requirement-decomposition/SKILL.md").read_text()

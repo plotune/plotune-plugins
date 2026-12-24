@@ -7,7 +7,7 @@ versions). A plugin whose current version has no tag yet is planned for release;
 release notes are the matching section of the plugin's CHANGELOG.md.
 
 Prints one JSON object per planned release (tag, plugin, version, title, notes), nothing
-when everything is already tagged. The release workflow turns each into a tag + Release.
+when everything is already tagged. Create the tag and Release from it by hand.
 
 Usage:
     python tools/release_plan.py            # existing tags come from `git tag`

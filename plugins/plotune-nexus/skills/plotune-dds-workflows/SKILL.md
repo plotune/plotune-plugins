@@ -172,12 +172,7 @@ stop_periodic_dds_message(handle_id="<handle-id>")
 
 ## Step 7 — Use DDS Simulators
 
-Container-ready DDS simulators live under `simulations/`:
-- `dds_vehicle_dynamics_simulation`
-- `dds_sensor_fusion_simulation`
-- `dds_ecu_shadow_simulation`
-
-Build and stage them through the container artifact flow, then start with `network_mode="host"` and `args=["--domain-id", "<bench-domain>"]` on the external simulator device. The simulator entrypoints set `ROS_DOMAIN_ID` from `--domain-id`, so do not rely on an environment-only `ROS_DOMAIN_ID` override. Ask for confirmation before starting containers that emit network traffic.
+This plugin ships no simulators. If the user has one as a container image, build and stage it through the container artifact flow, then start with `network_mode="host"` and `args=["--domain-id", "<bench-domain>"]` on the external simulator device. Check how the simulator sets its domain: an environment-only `ROS_DOMAIN_ID` may be overridden by its entrypoint. Ask for confirmation before starting containers that emit network traffic.
 
 Cleanup:
 ```

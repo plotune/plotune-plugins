@@ -23,6 +23,7 @@ def make_catalog(root: Path) -> Path:
         {"name": "events_query"}, {"name": "projects_list"}]})
     write_json(catalog / "nexus.json", {"product": "nexus", "tools": [
         {"name": "nexus_start_session"}, {"name": "exec"}, {"name": "list_jobs_tool"}]})
+    write_json(catalog / "files.json", {"product": "files", "tools": [{"name": "files_get"}]})
     write_json(catalog / "mapping.json", {
         "renames": {"nexus_exec": {"product": "nexus", "tool": "exec"},
                     "nexus_list_jobs": {"product": "nexus", "tool": "list_jobs_tool"},
@@ -49,7 +50,7 @@ class GenerateGatewayToolsTest(unittest.TestCase):
         data = gen.generate(self.catalog, commit="abc123")
         self.assertEqual(data["tools"], sorted([
             "plotune_projects_list", "requirements_get", "events_query", "nexus_start_session", "nexus_exec",
-            "nexus_list_jobs", "send_can_frame", "get_dds_domain_status"]))
+            "nexus_list_jobs", "send_can_frame", "get_dds_domain_status", "files_get"]))
 
     def test_step_tools_named_in_sequence_steps_are_tools(self):
         # The gateway's step tools (sequence-tools.ts) are in no product file; mapping.json sequenceSteps names every tool

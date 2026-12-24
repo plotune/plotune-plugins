@@ -11,7 +11,7 @@ Stream is read-mostly engineering event history for one **project**. Calls go th
 
 - **MCP tool calls are not charged credits**, in any product. Cost is charged where it arises: events captured, events read by an analysis job, storage.
 - Calls are **rate limited per workspace and call class** (not per session or person). A refused call answers 429 with `Retry-After` in seconds: wait that long, then continue with fewer calls. `usage_get` is free and not counted; it shows the workspace's event allowance, which analysis jobs draw on.
-- So plan queries and keep them bounded, not to save credits but to stay inside the limits and the allowance. No tool in this connection estimates a job's cost beforehand, so prefer the narrowest range and filters that answer the question.
+- So plan queries and keep them bounded, not to save credits but to stay inside the limits and the allowance. The description of each analysis tool gives its rate per events read, but nothing estimates a job's total beforehand, so prefer the narrowest range and filters that answer the question.
 
 ## 1. Choose the project
 
@@ -30,7 +30,7 @@ Stream is read-mostly engineering event history for one **project**. Calls go th
 - `events_query`: always pass an explicit time range and at most **16 AND conditions**. Results are newest-first, at most **100 matches per page**.
 - A page can be empty and still carry `nextCursor`. Continue with the returned cursor **and** the returned `now`; do not stop at the first empty page, and stop paging once you have what the question needs.
 - Operators: `equals`, `not_equals` (scalar value); `contains` (string value only); `greater_than`, `greater_or_equal`, `less_than`, `less_or_equal` (number value only); `exists`, `not_exists`, `is_null`, `is_true`, `is_false` (no value).
-- For counts, trends or breakdowns use `events_aggregate`, not paging through raw events. It submits an **analysis job** (pass a `requestId`; resubmitting the same one is idempotent). Poll it with `analysis_jobs_get`, which never scans events; results expire 15 minutes after completion. Cancel outstanding work with `analysis_jobs_cancel`.
+- For counts, trends or breakdowns use `events_aggregate`, not paging through raw events. It submits an **analysis job** (pass a `requestId`; resubmitting the same one is idempotent). Read it with `analysis_jobs_get`, which never scans events; pass `wait_s` (up to 50) to wait for the result instead of polling; results expire 15 minutes after completion. Cancel outstanding work with `analysis_jobs_cancel`.
 - For devices or sessions over time use `funnels_query`, `retention_query`, `lifecycle_query`, `stickiness_query` and `paths_query`; the `*_actors_query` tools (including `trends_actors_query` for an aggregate's trend) list who is behind a result. They are jobs too.
 - Say what range, filters and coverage an answer is based on. If a page limit or truncation cut the data off, say so; do not present a partial result as complete.
 

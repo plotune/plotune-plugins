@@ -75,6 +75,21 @@
       },
       "minItems": 1
     },
+    "role_file": {
+      "type": "string",
+      "description": "Path of the role contract from the plugin root, for example skills/requirements-cycle/roles/designer.md."
+    },
+    "model": {
+      "type": "string",
+      "description": "Model and effort approved for this role, as the runtime names them."
+    },
+    "resource_access": {
+      "type": "array",
+      "description": "Shared resources the role may use (equipment, services, compute) and when.",
+      "items": {
+        "type": "string"
+      }
+    },
     "guide_reference": {
       "type": "string",
       "description": "User-owned Guide or policy reference. No default maintainer link."

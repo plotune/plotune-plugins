@@ -1,11 +1,11 @@
 ---
 name: existing-requirements-review
-description: Audit an existing user-owned requirement set against evidence-based requirements quality, consistency, source/traceability integrity and relevant project Guide. Return review findings with real IDs/revisions; persist only when authorized.
+description: Use when the user wants an existing set of requirements reviewed, assessed or improved - quality, consistency, source and traceability. Returns findings with real IDs and revisions, and changes nothing unless asked.
 ---
 
 # Existing requirements: review and improvement
 
-Use whenever an engineer asks to improve, assess, refactor, compare or review inherited requirements, including frozen baselines, rather than starting discovery again. Compose `workspace-management`, `requirements-governance`, `change-impact` and `verification-coverage` as relevant. The authoritative requirement texts, review policies and applicable engineering standard editions come from the **user's** project, not bundled demo content.
+Start from what exists instead of starting discovery again. Compose `workspace-management`, `change-impact` and `verification-coverage` as needed. The requirement texts, policies and standard editions come from the user's project. The rules on approval, evidence and frozen baselines are in `requirements-governance`.
 
 ## Start from the existing truth
 
@@ -21,10 +21,10 @@ Each actionable finding must identify original `record_type`, `record_id`, exact
 
 A finding remains reviewable through `Open → Under Review → Accepted/Rejected → Resolved → Closed` or the user's mapped lifecycle. Don't open duplicate findings for same record/revision/check without comparing existing ones; recheck when the requirement revision or related evidence changes. If a proposed remedy changes normative text or tests, route it via `change-impact` and owner decision; never auto-revise a Frozen baseline.
 
-`review_findings` and `change_requests` are independently auditable. `review_findings.change_request_id` connects an accepted concern to a controlled change; `change_impacts` retains the revision-specific effect network. If the user's backend cannot store these records yet, deliver a portable review package and explain the required explicit migration rather than silently creating a competing database.
+In a store with these tables, `review_findings.change_request_id` connects an accepted finding to its change request, and `change_impacts` holds the affected revisions. Plotune RMS has none of them: deliver the findings as a report or in the project's issue tracker (`../../docs/rms-mapping.md`), and do not set up a second store for them.
 
-When an inherited requirement is too broad to verify or leaves an actual necessary lower-level obligation undefined, use `requirement-decomposition` to propose child candidates. A read-only audit reports unsaved proposals; authorized writable engineering may persist `Draft` children without individual approval, but may not approve them or mutate Frozen snapshots.
+When a requirement is too broad to verify, or a lower-level one is missing, propose children with `requirement-decomposition`. In a read-only audit they stay unsaved proposals.
 
 ## Work with real subagents
 
-For large existing sets delegate bounded independent partitions (quality, interfaces, traceability, safety gaps, verification coverage) through `work-orchestration` only if real host delegation exists. Supply correct skill instructions, workspace scope, exact source snapshot and record ownership. Reconcile duplicates and conflicts centrally; no subagent may self-approve a requirement or assessment.
+For a large set, split the review into independent parts (quality, interfaces, traceability, safety gaps, coverage) with `work-orchestration`, if the host offers subagents, and merge duplicates and conflicts centrally.

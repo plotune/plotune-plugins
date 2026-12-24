@@ -8,9 +8,8 @@ description: Use when building a closed-loop controller container (CAN or DDS) t
 A *controller simulation* is a container that joins a bench network, reads a plant's feedback
 signal, and actively commands the plant through a planned profile (a drive cycle, a ramp, a
 hold). It is the active counterpart to a passive simulator: the simulator publishes state, the
-controller closes the loop. Examples in this repo: `simulations/powertrain_controller_simulation`
-(CAN, NEDC/WLTP pedal control) and `simulations/dds_drive_cycle_controller` (DDS, drive-cycle
-pedal control over `/vehicle/*`).
+controller closes the loop, for example a pedal controller that follows a drive cycle over CAN, or
+over DDS topics such as `/vehicle/speed`.
 
 This skill is the systematic starting point for building one and using it as the driver for a
 Nexus test sequence. The control law and structure are transport-agnostic; only the wiring
@@ -85,13 +84,13 @@ the fast smoke test for the control law and belongs in CI. Mirror it in `tests/`
 - Use `--network=host` for cross-machine DDS.
 - For DDS, an entrypoint script should bind `CYCLONEDDS_URI` to the default-route interface when
   unset, and let a pre-set `CYCLONEDDS_URI` override (interface + peers). See
-  [[plotune-dds-workflows]].
+  the `plotune-dds-workflows` skill.
 
 ## Step 6 — Deploy via the Nexus (not on the workstation)
 
 The expected method is to deploy the controller as a managed container on the Nexus while the
 simulator runs on the bench host. Build the OCI tar, stage it, and start it — full detail in
-[[plotune-gateways-containers]]:
+the `plotune-gateways-containers` skill:
 
 ```
 podman build -t <controller> . && podman save --format oci-archive -o <controller>.tar localhost/<controller>:latest
@@ -107,8 +106,8 @@ Always `stop_container` when done.
 
 ## Step 7 — Record the run as evidence
 
-Record the feedback and command signals into one artifact (see [[plotune-dds-workflows]] /
-[[plotune-can-workflows]]), then verify the profile:
+Record the feedback and command signals into one artifact (see the `plotune-dds-workflows` skill /
+the `plotune-can-workflows` skill), then verify the profile:
 
 ```
 join_dds_session(name="controller-evidence", domain_id=0, cyclonedds_uri="<...>")
@@ -131,7 +130,7 @@ cancelled and still yield a partial readable artifact; record that terminal stat
 
 Once the controller reliably drives the plant, fold it into a managed `run_test_sequence`: start
 the controller container as a step, record the topics, wait on conditions, and gather evidence
-atomically. See [[plotune-test-sequences-reporting]].
+atomically. See the `plotune-test-sequences-reporting` skill.
 
 ## Cross-machine gotchas (hard-won)
 
@@ -140,5 +139,5 @@ atomically. See [[plotune-test-sequences-reporting]].
 - Peer-unicast discovery takes several seconds — a 2 s snapshot returns nothing; use ≥10 s.
 - The publisher host's firewall must allow inbound LAN UDP; a default-drop INPUT policy silently
   blocks DDS (e.g. `sudo iptables -I INPUT -p udp -s 192.168.1.0/24 -j ACCEPT`). See
-  [[plotune-dds-workflows]].
+  the `plotune-dds-workflows` skill.
 - Keep scenario speeds within the plant's achievable envelope (drive force saturates against drag).

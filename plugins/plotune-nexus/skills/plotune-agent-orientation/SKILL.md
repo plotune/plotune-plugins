@@ -51,7 +51,7 @@ After reading `plotune://device/context`, apply these rules:
 |---|---|
 | `active_jobs` with `status: running` | Check if owned by this session. Cancel orphaned jobs with `cancel_job_tool(job_id)` after confirming with the user. |
 | `active_gateways` | Each gateway holds two CAN interfaces. Stop any not needed with `stop_can_gateway(job_id)`. |
-| `active_containers` | Containers may hold CAN or serial leases. Stop idle containers with `stop_container(name)`. |
+| `active_containers` | Containers may hold CAN or serial leases. Stop idle containers with `stop_container(container_id_or_name)`. |
 | `clock_sync.synced: false` | Note in any evidence report — recording timestamps may drift. |
 | `system_load.memory_used_percent > 85` | Warn the user before starting more jobs. |
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "plotune",
-  "description": "Plotune requirements (RMS), Stream event history and cloud Nexus sessions, through one connection with skills that keep queries bounded and confirm before anything changes data or hardware.",
+  "description": "Plotune requirements (RMS), Stream event history, cloud Nexus sessions and project files, through one connection with skills that keep queries bounded and confirm before anything changes data or hardware.",
   "author": {
     "name": "Plotune",
     "email": "contact@plotune.net",
@@ -26,7 +26,7 @@
       "interface": {
         "displayName": "Plotune",
         "shortDescription": "Requirements, Stream, Nexus",
-        "longDescription": "Connects ChatGPT and Codex to your Plotune account. Read and review requirements in RMS, query Stream event history with bounded, explained queries, and run cloud Nexus sessions on the test devices attached to your Nexus Edges. You sign in once and choose Read only or Full access; your role in each workspace still limits what a call can do. The skills explain how to pick the project, keep queries bounded, and ask for your confirmation before anything changes data or actuates hardware.",
+        "longDescription": "Connects ChatGPT and Codex to your Plotune account. Read and review requirements in RMS, query Stream event history with bounded, explained queries, run cloud Nexus sessions on the test devices attached to your Nexus Edges, and store project files such as test evidence. You sign in once and choose Read only or Full access; your role in each workspace still limits what a call can do. The skills explain how to pick the project, keep queries bounded, and ask for your confirmation before anything changes data or actuates hardware.",
         "developerName": "Plotune",
         "category": "Developer Tools",
         "capabilities": [
@@ -53,7 +53,7 @@
               "description": "List the projects and the products enabled in each",
               "prompt": "List my Plotune projects and which products are enabled in each.",
               "tools_triggered": "plotune_projects_list",
-              "expected_behavior": "Calls plotune_projects_list once and lists the workspaces, the user's role in each, and the projects with the products enabled (rms, stream, nexus). Changes nothing and calls no product tool."
+              "expected_behavior": "Calls plotune_projects_list once and lists the workspaces, the user's role in each, and the projects with the products enabled (rms, stream, nexus, files). Changes nothing and calls no product tool."
             },
             {
               "description": "Read requirements in Draft",

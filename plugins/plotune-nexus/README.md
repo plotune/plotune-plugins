@@ -79,6 +79,11 @@ Portable helper scripts live in `scripts/automotive/` inside this plugin package
 - `a2l_lab_check.py`
 - `xcp_daq_plan.py`
 - `calibration_diff.py`
+- `inspect_a2l.py`
+- `resolve_hex.py`
+- `inspect_ehb.py`
+- `signal_backtrace.py`
+- `signal_trace_report.py`
 - `autosar_manifest_inspect.py`
 - `autosar_architecture_report.py`
 - `requirements_trace_lint.py`

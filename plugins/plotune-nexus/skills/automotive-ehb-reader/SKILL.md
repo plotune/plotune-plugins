@@ -40,7 +40,7 @@ These are the primary information sources. The snippet will contain:
 - **`<longname>`** — human-readable description of the signal or variable.
 - **`<mode>`** — `import` (read from another module) or `export` (provided to other modules).
 - **`<access>`** — `READ-ONLY` means the variable is consumed by this module, not modified here. `READ-WRITE` means this module owns the value.
-- **`<entry>` text** — often a plain-language description: *"static idle speed for combustion engine"*, *"diameter of the fuel tank leakage"*.
+- **`<entry>` text** — often a plain-language description.
 
 **What to extract:** Signal description in plain English, access mode, direction (import/export), and which DITA module the entry belongs to (first segment of the entry path after `documentation/`).
 
@@ -63,16 +63,7 @@ Lists the DITA topics that belong to a documentation unit. Useful for understand
 
 ## Module Identification
 
-The `entry` path structure is: `documentation/<ModuleName>/<file>`. The `<ModuleName>` segment identifies the software module. Examples:
-
-| Module name | Engineering meaning |
-|-------------|-------------------|
-| `SpdIdlEng` | Idle speed control for combustion engine |
-| `BsgStop` | Belt-starter-generator stop coordination |
-| `ATLD_SctIf` | Active tank leak detection, section interface |
-| `CESys_DrvSitGlbGsl` | Drive situation global for gasoline engine |
-| `CEPfilGsl_SwAdpOut` | Gasoline particulate filter adaptation output |
-| `CoEng` | Engine coordination |
+The `entry` path structure is `documentation/<ModuleName>/<file>`. The `<ModuleName>` segment identifies the software module; take its meaning from the module's own documentation, not from a guess at the abbreviation.
 
 When a signal appears in multiple modules, list them all — multiple module mentions indicate the signal crosses module boundaries and is architecturally significant.
 
@@ -95,7 +86,7 @@ If KAOM entries appear, they confirm the signal has an explicit port in the comp
 ### 5. Synthesize into an access pattern statement
 
 Write one paragraph per signal:
-> `EngDa_tEng_VW` appears in the `ATLD_SctIf`, `BsgStop`, and `CESys_DrvSitGlbGsl` modules as a READ-ONLY import. DITA documentation describes it as *"engine temperature for the corresponding module function"*. KAOM entries confirm it has an explicit port in all three components. This signal is a widely consumed engine temperature aggregate used by emissions, stop-start, and drive situation functions.
+> (invented example) `Demo_tCoolant` appears in the modules `TankDiag`, `StopStart` and `DriveMode` as a READ-ONLY import. The documentation describes it as the engine temperature used by the module. KAOM entries confirm a port in all three. It is a shared temperature signal owned by another module.
 
 ---
 
@@ -105,7 +96,7 @@ Write one paragraph per signal:
 - Do not treat SVG or KAOM matches as signal definitions. They are corroborating evidence, not primary sources.
 - Do not report "N matches found" as a finding. Report what the matches mean.
 - Do not skip the module name analysis. A signal in 8 modules is architecturally different from a signal in 1.
-- Do not quote entry path hashes (e.g., `eHCb440a2d0a165db20e116a11d8a36f0a1e.dita`). Use the module name instead.
+- Do not quote hashed entry file names. Use the module name instead.
 
 ---
 
