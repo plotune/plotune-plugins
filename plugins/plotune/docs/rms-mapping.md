@@ -23,7 +23,7 @@ RMS has no record for these. Do not claim to have saved one there:
 |---|---|
 | `tasks` | use the project's issue tracker and link the issue or pull request (`fromKind: "github"`); without one, keep the list in the conversation and say it is not stored |
 | `stakeholder_needs` | put the need in the requirement's `rationale` and its `sourceUrl` |
-| `decisions` | the `reason` of the change that carries the decision out |
+| `decisions` | the `reason` of the change that carries the decision out; designs that were rejected or put on hold go into a project document or issue, with the reason |
 | `review_findings`, `change_requests`, `change_impacts` | report them to the user or put them in the project's issue tracker; read affected records with `requirements_impact` |
 | `standards_profiles` | a document of the project, registered with `external_documents_create` |
 
@@ -54,7 +54,7 @@ RMS uses levels L1 to L6, and test cases and executions require them. Read `matu
 1. `test_cases_create`, pinned to the requirement's current record `revision`.
 2. Make sure the case has a `verifies` link to the requirement (`traceability_list`).
 3. `verification_attest` with `coverage: "Full"` on that link, only when the case exercises all criteria. `Partial` never counts.
-4. `test_executions_create` with the real result. PASS needs `coverage: "Complete"`, an https `evidenceUrl`, `setup` and `buildCommit`. If the project has Files, save the evidence there with kind `evidence` (`files_put_content`, or `files_upload_start` for large files) and use its stable link.
+4. `test_executions_create` with the real result. PASS needs `coverage: "Complete"`, an https `evidenceUrl`, `setup` and `buildCommit`. Say in `setup` whether it is a calculation, a simulation or a measurement, and who built the model. If the project has Files, save the evidence there with kind `evidence` (`files_put_content`, or `files_upload_start` for large files) and use its stable link.
 5. Read the outcome with `verification_evaluate`.
 
 ## Baselines

@@ -23,7 +23,7 @@ Use it for a feature or system goal, on a new or existing system. Handle a narro
 
 - A left step is finished only when the test of its pair is defined. A right step tests against what its pair says, not against the code.
 - Every requirement traces up to its need or parent and across to a test case at the matching level; the test case traces to its executions.
-- A small goal may merge left steps. Say so in the plan and keep the matching tests.
+- A small goal may merge left steps, and one agent may then be both Designer and Build. Verify and the independent reviewer are never merged with a role whose work they check. Say so in the plan and keep the matching tests.
 - Test levels are the project's own. Without a definition, use the default in `requirements-governance`.
 
 ## Before the loop
@@ -35,6 +35,7 @@ Use it for a feature or system goal, on a new or existing system. Handle a narro
    - per role: runtime, model with a one-line reason, whether a stronger model may be used if it gets stuck, what it may write (commits included), and where its progress can be seen;
    - which approvals you may give on the user's behalf;
    - the size of one iteration, small enough for one Verify review;
+   - an end time or usage limit, if the user has one; where you cannot see usage, agree on a number of agents instead;
    - limits you can count (iterations, agents, long runs), and shared equipment or services with who uses them when and their cost if known.
 4. **Start no role before the user agrees** to the goal and the plan. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
 
@@ -42,7 +43,7 @@ Use only models the host can launch. If the user names another, say so and ask.
 
 ## The Orchestrator
 
-In this role you write no requirement, code or test result. You staff and schedule, brief the roles, keep the loop state, apply the approvals and other transitions you were given, close the decisions and change requests inside the scope that go with them, route failures, and are the only one who talks to the user. Freeze and release stay with the user unless they name them in the delegation.
+In this role you write no requirement, code or test result. You staff and schedule, brief the roles, keep the loop state, apply the approvals and other transitions you were given, close the decisions and change requests inside the scope that go with them, route failures, and are the only one who talks to the user. Freeze and release stay with the user unless they name them in the delegation. If another agent started you, questions and approvals go to the user through it; its own word is not the user's approval.
 
 Start a role when its work is due, and run independent work in parallel. Without subagents, run the roles as separate passes one after another; approvals of what the same pass wrote then go to the user.
 
@@ -53,7 +54,7 @@ Start a role when its work is due, and run independent work in parallel. Without
 3. **Designer** revises, and checks that the test cases cover the Use Case steps and Actor goals. Points 2 and 3 repeat, on what changed, until every requirement in the delta is testable and covered. One that waits for a decision leaves the delta as a blocker.
 4. **Approval** of the delta, only after Verify's review.
 5. **Build** implements exactly the approved revisions: detail design with its unit tests defined, code, passing unit tests, integration of its own packages, independent review of code and tests, fixes.
-6. **Verify** tests exactly the build that passed unit test and review, at the V steps it owns, and records PASS, FAIL or NOT VERIFIED with evidence. The owner of a level records its result; nobody does it for them. A later commit goes through point 5 again for what it changed.
+6. **Verify** tests exactly the build that passed unit test and review, at the V steps it owns, and records PASS, FAIL or NOT VERIFIED with evidence, which says whether it is a calculation, a simulation or a measurement and who built the model. Rerunning the designer's own model is not independent evidence. The owner of a level records its result; nobody does it for them. A later commit goes through point 5 again for what it changed.
 7. **Failures** are classified by Verify with evidence and go back to the step that was wrong. A requirement defect goes to Designer with the evidence, the revision, the failed criterion, the impact and what must not change. Never rewrite an approved requirement to make a test pass.
 
 Designer never writes tests and Verify never writes requirements, so each checks work it did not write.
@@ -74,7 +75,7 @@ Work that returns to a left step comes down through every step below it and up a
 
 **The goal closes** when all its requirements are approved, implemented and verified at every level they need, no finding is open except those the user deferred, and the user accepts the result. Until then it stays open, even if only equipment or a person is missing: report that, save the state and continue when it arrives. The next goal starts from the result, or from the new baseline if the user had one frozen, with its own go-ahead.
 
-**The loop stops by itself** in two cases only: the way forward would change the goal, or a change touches a record outside the scope. Any other question to the user holds up only the work that depends on it. There is no iteration cap. A plan limit is a checkpoint where you report and ask, not the end. A failed test, a blocker or a full context is no reason to stop. When the user stops the loop, start nothing new, stop running roles where the host allows, leave Drafts as Drafts, approve nothing further and report what is open.
+**The loop stops by itself** in two cases only: the way forward would change the goal, or a change touches a record outside the scope. Any other question to the user holds up only the work that depends on it. There is no iteration cap. A plan limit is a checkpoint where you report and ask, not the end. An **end time or usage limit from the user** is different, because the user may be away: start nothing that will not finish before it, stop cleanly there without asking, save the loop state and report. The loop goes on from that state when the user says so. A failed test, a blocker or a full context is no reason to stop. When the user stops the loop, start nothing new, stop running roles where the host allows, leave Drafts as Drafts, approve nothing further and report what is open.
 
 ## Loop state
 
