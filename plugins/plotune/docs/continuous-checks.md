@@ -36,7 +36,7 @@ These checks are our original review heuristics based on systems engineering pra
 - RD-01: An authorized writer may add a necessary previously absent child as `Draft rev 1`, with checked parent IDs, rationale/criteria, revision history and audit. No per-Draft owner gate for the writing action. Read-only access stays read-only.
 - RD-02: Follow a requirement hierarchy only while obligations need independent, observable and verifiable refinement. A leaf may already be atomic; no fixed maximum/minimum depth and no coding/test-step clutter.
 - RD-03: Creating Draft children does not modify an Approved parent, change current Frozen baseline items or implicitly authorize expanded implementation scope.
-- RD-04: Approval follows the project's rule (on Plotune RMS `settings_get`) and an explicit decision of the user for the exact revision. Where the rule excludes the author, someone else approves. The lead/subagent relationship alone grants no approval.
+- RD-04: Approval follows the project's rule (on Plotune RMS `settings_get`) and an explicit decision of the user, either for the exact revision or as a recorded delegation for a stated scope. Where the rule excludes the author, someone else approves. The lead/subagent relationship alone grants no approval.
 - RD-05: `Superseded` means a different successor obligation, while a normative edit of the same ID creates a new Draft revision. `Rejected` and `Retired` are controlled distinct dispositions.
 - RD-06: Parent DAG permits multi-parent genuine refinement, while non-hierarchical dependencies belong in typed links; no automatic Parent Approved ⇒ Child Approved, or Child PASS ⇒ Parent PASS.
 

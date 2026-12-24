@@ -43,7 +43,7 @@ A requirement has a record `revision`, which every edit advances, and a normativ
 
 - `settings_get` holds the project's rules. `selfApproval`: `allowed`; `flagged` (allowed, and the record is marked as approved by its author, so tell the user); `blocked` (someone else has to approve). `agentDecisions: "blocked"` means only a person decides, so submit for review and stop there.
 - `processes_get` says which transitions the user's role may make.
-- Within those rules the user's explicit request to approve, reject or freeze is enough. Without it, submit for review and ask.
+- Within those rules the user's explicit request to approve, reject or freeze is enough, and so is a delegation for a stated scope (`requirements-governance`, rule 1). Without it, submit for review and ask.
 
 ## Test levels
 
