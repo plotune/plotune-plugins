@@ -16,4 +16,4 @@ Resolve the store with `workspace-management`. The rules on approval, evidence a
 
 If delivery shows that a lower-level requirement is missing, save it as a `Draft` with `requirement-decomposition` and carry on with the agreed scope. The Draft does not widen that scope or change the frozen baseline.
 
-When you receive delegated work, read the files its packet names and check the revisions again before editing.<!-- full-plugin-only --> For a local workspace, `scripts/handoff.py` in this plugin's folder does that check.<!-- /full-plugin-only --> On a `CONFLICT`, stop writing and return it to the lead.
+When you receive delegated work, read the files its packet names and check the revisions again before editing.<!-- full-plugin-only --> For a local workspace, `../../scripts/handoff.py` in this plugin's folder does that check.<!-- /full-plugin-only --> On a `CONFLICT`, stop writing and return it to the lead.

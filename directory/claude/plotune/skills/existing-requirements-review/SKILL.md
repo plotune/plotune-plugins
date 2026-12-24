@@ -21,7 +21,7 @@ Each actionable finding must identify original `record_type`, `record_id`, exact
 
 A finding remains reviewable through `Open → Under Review → Accepted/Rejected → Resolved → Closed` or the user's mapped lifecycle. Don't open duplicate findings for same record/revision/check without comparing existing ones; recheck when the requirement revision or related evidence changes. If a proposed remedy changes normative text or tests, route it via `change-impact` and owner decision; never auto-revise a Frozen baseline.
 
-In a store with these tables, `review_findings.change_request_id` connects an accepted finding to its change request, and `change_impacts` holds the affected revisions. Plotune RMS has none of them: deliver the findings as a report or in the project's issue tracker (`docs/rms-mapping.md`), and do not set up a second store for them.
+In a store with these tables, `review_findings.change_request_id` connects an accepted finding to its change request, and `change_impacts` holds the affected revisions. Plotune RMS has none of them: deliver the findings as a report or in the project's issue tracker (`../../docs/rms-mapping.md`), and do not set up a second store for them.
 
 When a requirement is too broad to verify, or a lower-level one is missing, propose children with `requirement-decomposition`. In a read-only audit they stay unsaved proposals.
 

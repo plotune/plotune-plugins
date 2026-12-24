@@ -5,7 +5,7 @@ description: Use when the user asks which requirements are tested or verified, w
 
 # Verification coverage and evidence validity
 
-Coverage analysis is **read-only by default**. Report the scope, revisions, baseline and mapping rules, so the totals can be reproduced. On Plotune RMS start with `verification_summary` and `verification_evaluate`; `docs/rms-mapping.md` says what RMS counts. The rules on approval, evidence and frozen baselines are in `requirements-governance`.
+Coverage analysis is **read-only by default**. Report the scope, revisions, baseline and mapping rules, so the totals can be reproduced. On Plotune RMS start with `verification_summary` and `verification_evaluate`; `../../docs/rms-mapping.md` says what RMS counts. The rules on approval, evidence and frozen baselines are in `requirements-governance`.
 
 ## Distinct layers
 
@@ -17,4 +17,4 @@ Coverage analysis is **read-only by default**. Report the scope, revisions, base
 
 For each requirement report `No case / Defined, not exercised / Partial evidence / FAIL or BLOCKED / Evidence-supported at stated scope / Unknown`. Provide counts by exact denominator and links to missing artifacts, target levels and reviewers. A read-only heuristic can flag possible evidence gaps but must not write `FAIL`, `NOT VERIFIED` or overwrite previous PASS without authorized record review. When acceptance changed, investigate reuse vs re-verification rather than blanket clearing legacy evidence.
 
-<!-- full-plugin-only -->Run `scripts/review.py` in this plugin's folder for deterministic **structural** analysis on accessible local SQLite/CSV if helpful; its output is advisory and not a standards assessment. <!-- /full-plugin-only -->With RMS/Sheets use available connector reads and the same conceptual joins. Persist authorized findings and test corrections through `requirements-governance` with audit.
+<!-- full-plugin-only -->Run `../../scripts/review.py` in this plugin's folder for deterministic **structural** analysis on accessible local SQLite/CSV if helpful; its output is advisory and not a standards assessment. <!-- /full-plugin-only -->With RMS/Sheets use available connector reads and the same conceptual joins. Persist authorized findings and test corrections through `requirements-governance` with audit.

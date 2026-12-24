@@ -14,4 +14,4 @@
 
 ## 0.1.6 — requirements-cycle follows plotune-requirements 0.11.0: roles on other runtimes, file handoff format, confirmed progress, declared parameters and measurement rules.
 
-## 0.2.0 — Covers the Files product (project files, test evidence) and the current gateway tools. Requirements skills updated from plotune-requirements 0.12.0: Plotune RMS mapping, approval by the project's setting, 11 skills instead of 13. stream-orientation waits for analysis jobs with wait_s.
+## 0.2.0 — Covers the Files product (project files, test evidence) and the current gateway tools. Requirements skills updated from plotune-requirements 0.12.0: Plotune RMS mapping, approval by the project's setting, 11 skills instead of 13. stream-orientation waits for analysis jobs with wait_s. requirements-cycle rewritten to half its length: one proposal and one go-ahead, a team sized to the work, one review pass per side, only affected tests rerun, and a loop file to resume from. It and the other requirements skills work without a Plotune account.

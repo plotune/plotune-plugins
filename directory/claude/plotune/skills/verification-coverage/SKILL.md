@@ -5,7 +5,7 @@ description: Use when the user asks which requirements are tested or verified, w
 
 # Verification coverage and evidence validity
 
-Coverage analysis is **read-only by default**. Report the scope, revisions, baseline and mapping rules, so the totals can be reproduced. On Plotune RMS start with `verification_summary` and `verification_evaluate`; `docs/rms-mapping.md` says what RMS counts. The rules on approval, evidence and frozen baselines are in `requirements-governance`.
+Coverage analysis is **read-only by default**. Report the scope, revisions, baseline and mapping rules, so the totals can be reproduced. On Plotune RMS start with `verification_summary` and `verification_evaluate`; `../../docs/rms-mapping.md` says what RMS counts. The rules on approval, evidence and frozen baselines are in `requirements-governance`.
 
 ## Distinct layers
 

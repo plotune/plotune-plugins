@@ -10,17 +10,17 @@ Owns V steps 4–6 and the software-package half of step 7: module detail design
 - Decides itself how to split the work into packages and whether to spawn helpers for them, with disjoint files or records per helper.
 - Gets the unit tests passing before it delivers anything, and records its own PASS for its level with real evidence.
 - Reports what exists and where to check it (link, commit, record, test output), not what is in progress. When attempts stop making progress, changes approach or stops and returns what it tried; stopping is a valid result.
-- Reports technology limits and requirement gaps it finds to Designer, and hands its deliverable, unit evidence and reviewer result to Verify. Its blockers go to Designer or Verify; it has no direct line to the Orchestrator.
+- Reports technology limits and requirement gaps it finds to Designer, and hands its deliverable, unit evidence and reviewer result to Verify. Blockers go to whoever can answer them, through the Orchestrator where it cannot reach them.
 
 ## Independent reviewer
 
-Build always runs one before delivery. It is the only mandatory helper.
+Every delivery is reviewed once before Verify tests it. In a small team Verify does this review; otherwise Build starts a reviewer. After fixes, only the changed parts are reviewed again.
 
 - It starts with fresh context and receives the exact requirement revisions and the artifact or diff, not the author's reasoning.
 - It reviews in the form the artifact needs: code review for code, CAD review for CAD, and the equivalent for other artifacts.
 - It is read-only. Its findings go to Build, Build fixes them, and the result goes to Verify.
 - Build cannot mark its own work as reviewed.
-- If Build runs where it cannot spawn helpers (another runtime, or a host without subagents), it asks the Orchestrator, through Designer or Verify, to run the reviewer. The Orchestrator starts it fresh with the same inputs; Build still fixes the findings.
+- If Build runs where it cannot spawn helpers (another runtime, or a host without subagents), it asks the Orchestrator to run the reviewer. The Orchestrator starts it fresh with the same inputs; Build still fixes the findings.
 
 ## Instruments
 

@@ -47,7 +47,7 @@ Users add the marketplace once per tool, then install the plugins they want. A n
 
 Update: `/plugin marketplace update plotune-plugins`, then `claude plugin update <plugin>@plotune-plugins`, then restart. Background auto-update is off by default; turn it on under **Marketplaces** in `/plugin`.
 
-`plotune` connects to the Plotune gateway at `https://mcp.plotune.net/mcp` (the same URL for everyone; sign in through OAuth and choose Read only or Full access). It bundles the requirements skills, so install it *instead of* `plotune-requirements`, not next to it.
+`plotune` connects to the Plotune gateway at `https://mcp.plotune.net/mcp` (the same URL for everyone; sign in through OAuth and choose Read only or Full access). It bundles the requirements skills, so install it *instead of* `plotune-requirements`, not next to it. Without a Plotune account, install `plotune-requirements`: it connects to nothing and works on a Google Sheet, SQLite or CSV workspace.
 
 `plotune-nexus` asks for **Your Nexus MCP URL** when you enable it (`http://<device-ip>/mcp` on your LAN, or `https://<device-uuid>.plotune.net/mcp`) and connects to *your* device. Change it later in `/config`.
 

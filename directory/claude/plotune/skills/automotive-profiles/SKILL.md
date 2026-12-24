@@ -5,7 +5,7 @@ description: Use when an automotive project names Automotive SPICE, ISO 26262 or
 
 # Optional automotive standards profiles
 
-The method core remains industry-neutral. Only activate a profile when the user's project has documented the relevant standard **edition, scope, tailoring and responsible reviewers**, or the user explicitly asks for an *advisory* gap analysis. No preconfigured customer or maintainer profile is active by default. Record project choices in `standards_profiles` (on Plotune RMS as an external document, see `docs/rms-mapping.md`); never silently amend a user's Guide or claim conformity/certification.
+The method core remains industry-neutral. Only activate a profile when the user's project has documented the relevant standard **edition, scope, tailoring and responsible reviewers**, or the user explicitly asks for an *advisory* gap analysis. No preconfigured customer or maintainer profile is active by default. Record project choices in `standards_profiles` (on Plotune RMS as an external document, see `../../docs/rms-mapping.md`); never silently amend a user's Guide or claim conformity/certification.
 
 ## Standards and changeable editions
 

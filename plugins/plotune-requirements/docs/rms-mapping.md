@@ -1,6 +1,6 @@
 # Plotune RMS mapping
 
-Read this when the workspace is Plotune RMS. The skills use the names of the portable data contract; this page says which RMS record and tool holds each one, and where RMS behaves differently. Tool names are those of the `plotune` MCP server.
+Read this only when the workspace is Plotune RMS; other stores follow `data-contract.md`. The skills use the names of the portable data contract; this page says which RMS record and tool holds each one, and where RMS behaves differently. Tool names are those of the `plotune` MCP server.
 
 ## Which record goes where
 
@@ -26,6 +26,10 @@ RMS has no record for these. Do not claim to have saved one there:
 | `decisions` | the `reason` of the change that carries the decision out |
 | `review_findings`, `change_requests`, `change_impacts` | report them to the user or put them in the project's issue tracker; read affected records with `requirements_impact` |
 | `standards_profiles` | a document of the project, registered with `external_documents_create` |
+
+## Many records at once
+
+Use `requirements_batch_create`, `requirements_batch_transition`, `test_cases_batch_create` and `hierarchy_batch_set` instead of one call per record.
 
 ## Relation types
 

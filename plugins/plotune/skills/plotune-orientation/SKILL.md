@@ -54,4 +54,4 @@ Files keeps recordings, evidence and other artifacts of a project. Save up to 25
 
 ## 8. Where requirements live
 
-With this plugin, Plotune RMS through the connector is the requirements store; `docs/rms-mapping.md` in this plugin says which tool holds which record. Some requirements skills also describe a local SQLite, CSV or Google Sheets workspace; those need the full plugin from the Plotune marketplace. Without it (the Claude directory edition), those steps are not available: use RMS, and tell the user that local workspaces need the full plugin.
+When the connector is signed in, Plotune RMS is the requirements store; `docs/rms-mapping.md` in this plugin says which tool holds which record. The requirements skills also work without a Plotune account, on a Google Sheet, SQLite or CSV workspace of the user. The blank templates and helper scripts for that come only with the full plugin from the Plotune marketplace; the Claude directory edition can still create CSV files from `schema/data-model.json`.

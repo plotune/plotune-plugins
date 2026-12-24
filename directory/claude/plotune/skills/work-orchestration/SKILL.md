@@ -25,7 +25,7 @@ Goals can run side by side. Delivery works against a fixed requirement revision 
 ## Tasks
 
 - One task ID per outcome that can be tracked on its own, not per chat, message or subagent step. One session may own several tasks.
-- Keep tasks in the project's own store or issue tracker. RMS has no task record (`docs/rms-mapping.md`). If nothing durable is available, say that the list is not stored.
+- Keep tasks in the project's own store or issue tracker. RMS has no task record (`../../docs/rms-mapping.md`). If nothing durable is available, say that the list is not stored.
 - Look for an existing task before you create one, and do not take over one that another lead is working on.
 - Resume by task ID, goal and owner. A new session may continue an old task.
 - States: Backlog, Running, Blocked (name what it waits for), Review (the result is ready to look at), Done (the outcome is complete, integrated and has its evidence), Cancelled. An open pull request or a subagent's report is not Done.
@@ -36,7 +36,7 @@ Goals can run side by side. Delivery works against a fixed requirement revision 
 - Check that the host really offers subagents. If not, do the work in sequence. Never report a worker, schedule or background run that does not exist.
 - Split by independent outcome, with separate files and records for each writer. Two agents never revise the same requirement.
 - A subagent does not inherit this text. Its packet gives the goal and exclusions, exact requirement IDs and revisions, the workspace and its limits, the skills or files to read, what it may change, decisions already made, and what to return. A packet grants no permission and contains no secrets.
-- For a repeatable packet use `schema/delegation-packet.schema.json`; `examples/sample-handoff.json` is synthetic.
+- For a repeatable packet use `../../schema/delegation-packet.schema.json`; `../../examples/sample-handoff.json` is synthetic.
 - A packet may name a frozen revision that is older than the live one. The work continues on the frozen scope only.
 - The subagent returns changes, affected IDs and revisions, tests run with their results, open problems and conflicts.
 
@@ -46,4 +46,4 @@ Re-read the live revisions, task state and baseline when work returns. If a revi
 
 ## Reporting
 
-Give the deliverables first. With several tasks open, add a short list of what is delivered, running, blocked and waiting for the user. Keep proposed, saved, approved, implemented and verified apart. `docs/work-patterns.md` has worked examples.
+Give the deliverables first. With several tasks open, add a short list of what is delivered, running, blocked and waiting for the user. Keep proposed, saved, approved, implemented and verified apart. `../../docs/work-patterns.md` has worked examples.

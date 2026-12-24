@@ -16,7 +16,7 @@ A request to "change this requirement" first means understanding the current rec
 
 ## Durable records
 
-Plotune RMS has no change request or finding record; `docs/rms-mapping.md` says where they go instead. There, start the analysis with the tool `requirements_impact`. In a store with these tables:
+Plotune RMS has no change request or finding record; `../../docs/rms-mapping.md` says where they go instead. There, start the analysis with the tool `requirements_impact`. In a store with these tables:
 
 - `change_requests` records who asked, why, current status, proposed alteration, summarized verification/safety impacts, owner, evidence and explicit decision. Typical lifecycle: Proposed → Under Analysis → Awaiting Decision → Approved or Rejected; when Approved, Implementing → Verification Pending → Closed. Cancellation can happen with reason. Mapping to customer's own lifecycle is valid.
 - `change_impacts` records one impacted target per row with exact revision when a requirement is involved, impact kind, specific reason, evidence, disposition, owner. Do not flatten many impacts into a comma-separated string or reinterpret non-hierarchical links as parents.
