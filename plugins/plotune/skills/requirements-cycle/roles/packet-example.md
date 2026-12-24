@@ -6,7 +6,7 @@ Synthetic. IDs and names are invented. A packet states the goal, the boundaries 
 Role:        Designer (role file: roles/designer.md; skills: requirement-decomposition,
              change-impact, existing-requirements-review)
 Autonomy:    goal with approach hints
-Model/effort: as agreed in the proposal
+Model/effort: as approved in the team plan
 Runtime:     as approved; if it cannot load skills, read first, by path from the plugin
              root: skills/requirements-cycle/roles/designer.md, then
              skills/requirement-decomposition/SKILL.md and skills/change-impact/SKILL.md
