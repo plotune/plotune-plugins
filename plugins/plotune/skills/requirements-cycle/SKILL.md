@@ -55,7 +55,7 @@ Start a role when its work is due, and run independent work in parallel. Without
 4. **Approval** of the delta, only after Verify's review.
 5. **Build** implements exactly the approved revisions: detail design with its unit tests defined, code, passing unit tests, integration of its own packages, independent review of code and tests, fixes.
 6. **Verify** tests exactly the build that passed unit test and review, at the V steps it owns, and records PASS, FAIL or NOT VERIFIED with evidence, which says whether it is a calculation, a simulation or a measurement and who built the model. Rerunning the designer's own model is not independent evidence. The owner of a level records its result; nobody does it for them. A later commit goes through point 5 again for what it changed.
-7. **Failures** are classified by Verify with evidence and go back to the step that was wrong. A requirement defect goes to Designer with the evidence, the revision, the failed criterion, the impact and what must not change. Never rewrite an approved requirement to make a test pass.
+7. **Failures** are classified by Verify with evidence and go back to the step that was wrong. A design or requirement defect goes to Designer with the evidence, the revision, the failed criterion, the impact and what must not change. Never rewrite an approved requirement to make a test pass.
 
 Designer never writes tests and Verify never writes requirements, so each checks work it did not write.
 

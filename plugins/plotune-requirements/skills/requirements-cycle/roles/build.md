@@ -19,7 +19,7 @@ Build always runs one before delivery. It is the only mandatory helper.
 - It starts with fresh context and receives the exact requirement revisions and the artifact or diff, not the author's reasoning.
 - It reviews in the form the artifact needs: code review for code, CAD review for CAD, and the equivalent for other artifacts.
 - It is read-only. Its findings go to Build, Build fixes them, and the result goes to Verify.
-- Build cannot mark its own work as reviewed. The result of the review is recorded where Verify can read it (review findings or the pull request), also when nothing was found.
+- Build cannot mark its own work as reviewed. Whoever started the reviewer records every finding, or that there were none, where Verify can read it (review findings or the pull request).
 - If Build runs where it cannot spawn helpers (another runtime, or a host without subagents), it asks the Orchestrator to run the reviewer. The Orchestrator starts it fresh with the same inputs; Build still fixes the findings.
 
 ## Instruments
