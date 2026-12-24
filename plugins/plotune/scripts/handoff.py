@@ -13,11 +13,11 @@ from workspace import collect_csv, collect_sqlite, validate_records
 
 
 def inspect(packet, records, workspace_id):
-    issues=[]
+    issues=[];warnings=[]
     required=('packet_version','task_id','workspace_id','product_id','objective','scope','permissions','skill_paths','deliverables','return_contract')
     for key in required:
         if key not in packet:issues.append('Missing packet field: '+key)
-    if issues:return {'valid':False,'issues':issues,'scope_checks':[]}
+    if issues:return {'valid':False,'issues':issues,'warnings':warnings,'scope_checks':[]}
     if packet['packet_version']!='1.0':issues.append('Unsupported packet version')
     for field in ('task_id','workspace_id','product_id','objective'):
         if not isinstance(packet[field],str) or not packet[field].strip():issues.append('Invalid/blank '+field)
@@ -44,7 +44,7 @@ def inspect(packet, records, workspace_id):
         existing_session=str(matching_task.get('session_run_id') or '')
         packet_session=str(packet.get('session_run_id') or '')
         if existing_session and existing_session!=packet_session:
-            issues.append('Task ID is owned by a different session; do not hijack it')
+            warnings.append('Task was last recorded under another session; continue only if you are resuming it, not while another lead works on it')
     reqs={x['requirement_id']:x for x in records.get('requirements',[])}
     baselines={x['baseline_id']:x for x in records.get('baselines',[])}
     snapshots={(x['baseline_id'],x['requirement_id'],str(x.get('requirement_revision') or '')) for x in records.get('baseline_items',[])}
@@ -67,7 +67,7 @@ def inspect(packet, records, workspace_id):
             scope_checks.append({'requirement_id':rid,'delegated_revision':rev,'current_revision':str(current.get('revision') or ''),
                                  'baseline_id':bid or None,'frozen_snapshot_matches':matches_frozen,
                                  'state':'LIVE_MATCH' if matches_live else 'FROZEN_SNAPSHOT_ONLY' if matches_frozen else 'CONFLICT'})
-    return {'valid':not issues,'issues':issues,'task_id':packet['task_id'], 'workspace_id':workspace_id,
+    return {'valid':not issues,'issues':issues,'warnings':warnings,'task_id':packet['task_id'], 'workspace_id':workspace_id,
             'scope_checks':scope_checks,
             'warning':'Read-only preflight. Matching packet does not authorize action, launch a subagent, approve an edit, or verify a result. Re-check live revisions at integration.'}
 

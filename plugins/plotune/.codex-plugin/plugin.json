@@ -1,7 +1,7 @@
 {
   "name": "plotune",
-  "version": "0.1.7",
-  "description": "Plotune through one connection (mcp.plotune.net): requirements (RMS), event history (Stream) and cloud Nexus sessions, with orientation skills and the Plotune requirements-engineering skills.",
+  "version": "0.2.0",
+  "description": "Plotune through one connection (mcp.plotune.net): requirements (RMS), event history (Stream), cloud Nexus sessions and project files (Files), with orientation skills and the Plotune requirements-engineering skills.",
   "author": {
     "name": "Plotune"
   },
@@ -23,7 +23,7 @@
   "interface": {
     "displayName": "Plotune",
     "shortDescription": "Requirements, event history and Nexus sessions",
-    "longDescription": "Connects to Plotune at mcp.plotune.net with one sign-in. Work with your requirements (RMS), query Stream event history safely and run cloud Nexus sessions on test hardware. The skills explain how to pick the project, keep queries bounded and confirm before anything changes data or actuates hardware.",
+    "longDescription": "Connects to Plotune at mcp.plotune.net with one sign-in. Work with your requirements (RMS), query Stream event history safely, run cloud Nexus sessions on test hardware and keep project files. The skills explain how to pick the project, keep queries bounded and confirm before anything changes data or actuates hardware.",
     "developerName": "Plotune",
     "category": "Developer Tools",
     "capabilities": [

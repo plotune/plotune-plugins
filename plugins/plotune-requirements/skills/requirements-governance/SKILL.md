@@ -1,34 +1,36 @@
 ---
 name: requirements-governance
-description: Review, author, revise, approve, baseline or verify requirements in the user's connected canonical RMS, Google Sheets, SQLite or CSV workspace with audit and evidence integrity.
+description: Use when the user wants to write, revise, approve, reject, baseline, freeze or verify requirements, or to audit their status. Holds the rules on approval, evidence and frozen baselines that the other requirements skills rely on.
 ---
 
-# Portable requirements governance
+# Requirements governance
 
-## Resolve owner and live data
+Resolve the store with `workspace-management` first, then read the project's Guide, the records concerned and your write permission. On Plotune RMS also read `../../docs/rms-mapping.md`.
 
-Invoke `workspace-management` first. **Only the user-selected or already-bound workspace is canonical**. Inspect actual backend, current schema version, IDs, headers/fields, read/write permissions, applicable local Guide, requirement revisions, baseline and verification evidence. Do not reference any maintainer workbook, product ID or repository as a default. Never create a parallel authority. The bundled template applies only to a *new* empty workspace; an existing user's schema must be understood and migrated deliberately, not silently replaced.
+## Shared rules
 
-## Continuous review records
+The other requirements skills rely on these and do not repeat them.
 
-Where the selected user-owned backend supports schema 1.1.0 or an equivalent mapped ALM model, maintain `review_findings`, `change_requests`, `change_impacts` and optional `standards_profiles` as distinct auditable records. A finding points to the actual observed record/revision and remains open until documented disposition; a proposed change is not accepted merely because an agent wrote a draft. Change impacts retain explicit target revision, responsible owner, evidence and disposition. Changes become normative requirement revisions only after the relevant owner authority and controlled audit. Use the relevant review/change/coverage profile skills; do not auto-migrate an older user workspace just to save these records.
+1. **Approval follows the project's rule and the user's explicit request.** On RMS the rule is in `settings_get` and `processes_get`; elsewhere it is the project's Guide, and without a Guide the user's explicit request is enough. Where that rule allows it, the user may ask you to approve a requirement you or they wrote: do it, and say so. Where it asks for someone other than the author, submit for review and stop. **Delegated approval (autopilot):** the user may hand approval over once for a stated scope, for example "approve on my behalf within this goal". Until that scope ends or the user takes it back, the main agent approves without asking again: only within the project's rule, only after a review by someone who did not write that revision, and with the ID, revision and delegation recorded as the reason. Freeze and release are included only if the user names them. Outside a delegation, never approve, reject, freeze or release on your own initiative, and never infer a decision from "continue", a finished task, a merge or a passing test. A subagent never approves.
+2. **Drafting is not approval.** In a project where you may write, create needed requirements as `Draft` without asking for each one. A read-only request stays read-only.
+3. **PASS needs real evidence** for the exact requirement revision: what was run, on which build and setup, the result and a retrievable link. Otherwise record NOT VERIFIED or BLOCKED. A test case, review, merge, simulation or baseline is not a PASS for the physical system.
+4. **Frozen baselines never change.** A change goes into a successor baseline.
+5. **A change of wording or criteria makes a new revision** under the same ID, back in Draft. Older revisions and their results stay as history, and an old PASS does not automatically cover the new revision.
+6. **Do not invent** IDs, limits, decisions, evidence, integrity levels, tool results or background work. Mark what is unknown as an open decision.
 
-## Proactive Drafts are different from approvals
+## Records
 
-During explicitly authorized active engineering on a writable project, the writer/lead may create necessary lower-level requirements as `Draft` and audit them, without asking for owner approval **per Draft**. Use `requirement-decomposition` for deduplication, parent hierarchy (zero/multiple valid parents, DAG), atomic verification granularity and source/acceptance checks. An expressly read-only review or subagent without write permission remains read-only. Never confuse permission to draft with permission to approve. A writer **cannot approve their own authored/revised requirement**. `In Review → Approved` requires a separate eligible reviewer and the actual project approver or documented bounded approval delegation, with specific actor, exact revision and decision evidence. A supervising lead is not implicitly an approver; delegated authority is never inferred from a task assignment. A new Draft child does not change an Approved parent or frozen baseline.
+- Lifecycle: `Draft`, `In Review`, `Approved`, `Rejected`, `Superseded`, `Retired`. It is separate from the test result (PASS, FAIL, NOT VERIFIED, BLOCKED): Approved does not mean implemented, and PASS does not mean released.
+- A requirement may have several direct parents, without cycles. Parenthood means refinement; everything else is a typed link.
+- A test case holds setup, procedure and expected outcome. An execution holds what really happened, once per run.
+- Test levels come from the project's definition. On RMS read `maturity_levels` first; test cases and executions require a level there. Without a definition, use unit, integration, system and acceptance. Discovery Level 1/2 and hierarchy depth are unrelated to it.
+- Create a baseline as a draft, check that every item is at its approved revision, then freeze it. On RMS pass `state: "Draft"`, because the default freezes at once.
+- Review findings and change requests are kept apart from requirements (`existing-requirements-review`, `change-impact`). Missing lower-level requirements go through `requirement-decomposition`.
 
-## Normative controls
+## Writing
 
-1. Stable requirement IDs; revision begins at 1 and advances for normative text/acceptance changes. Record before/after, reason, actor and actual UTC timestamp in append-only audit; retain revision snapshot or immutable version history. Informational parent/traceability edits can be independently audited without automatically changing requirement wording revision.
-2. Each requirement has a product owner record, with optional `applicability` to other products. A child requirement may have **multiple valid direct parents**, with derived depth and no missing IDs or cycles. Use `traceability` for other typed relationships (`Depends On`, `Related To`, `Actor Participates In Use Case`, etc.); these never imply parenthood.
-3. Separate lifecycle statuses Draft, In Review, Approved, Rejected, Superseded, Retired from verification results PASS/FAIL/NOT VERIFIED/BLOCKED. Do not imply Approved means implemented, or PASS means current release qualified.
-4. Frozen baselines contain exact authorized requirement ID + revision + normative wording + criteria snapshots. Freeze only after explicit Product Owner authorization, verifying actual approval and integrity; never edit Frozen snapshots, even when a storage backend is weak. Create a successor baseline for changes. Do not rewrite other baselines/statuses as a side effect.
-5. `Test Cases` describe reproducible setup/procedure and expected outcome, separate from concise acceptance criteria. A test execution or verification run records actual configuration/build, result, coverage, maturity stage (if defined by workspace), dated evidence and provenance. PASS requires real evidence; missing or partial scope is NOT VERIFIED/BLOCKED or explicitly partial, never fabricated PASS.
-6. Use definitions of any engineering maturity level only if the workspace supplies them. Discovery Level 1/2 and requirement hierarchy depth are unrelated. Do not invent numerical acceptance thresholds, certification, regulatory compliance, tested hardware or authorized decisions.
-7. Compare deployed products against existing implementation first; propose only real gaps or missing evidence. Respect a user's own policy if more restrictive, without weakening evidence or frozen-history protections.
+Name the exact IDs and revisions you will change, write the record with its reason and links, and read it back. If the write cannot be done safely, show the draft and say it is not saved.
 
-## Transactions / review / reporting
+## Auditing
 
-For writes: identify exact affected IDs/revisions and data constraints; obtain the necessary authority for the normative/approval action; write record, revision snapshot, links and audit consistently; read back and validate unrelated frozen sentinels. SQLite uses transactions, Sheets uses bounded atomic batch updates where possible, CSV uses staged checked replacements and backup. If the write cannot be performed safely, show a draft instead of claiming it was saved.
-
-For audits: join requirement IDs and exact revisions to `baseline_items`, `test_cases`, `test_executions`, `verification` and typed links. Report what is approved vs implemented vs actually verified, scope limitations, changes saved and only owner decisions still needed.
+Join requirement IDs and exact revisions to baselines, test cases, executions and links. Report what is approved, implemented and verified separately, then the limits of the check and the decisions still open.

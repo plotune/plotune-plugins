@@ -14,4 +14,4 @@
 
 ## 0.1.6 — requirements-cycle follows plotune-requirements 0.11.0: roles on other runtimes, file handoff format, confirmed progress, declared parameters and measurement rules.
 
-## 0.1.7 — New skill pltx-recordings: when an agent that records or analyses measurement data should use PLTX, and how (safe recording, finding an event, comparing two runs, converting CAN and MF4 logs).
+## 0.2.0 — Covers the Files product (project files, test evidence) and the current gateway tools. Requirements skills updated from plotune-requirements 0.12.0: Plotune RMS mapping, approval by the project's setting, 11 skills instead of 13. stream-orientation waits for analysis jobs with wait_s. requirements-cycle keeps its roles, gates and lines in about 40% fewer words, and now says what starts the next iteration, when a goal closes, what to retest after a fix, and how the loop resumes from a state file. It and the other requirements skills work without a Plotune account. New skill pltx-recordings: when an agent that records or analyses measurement data should use PLTX, and how.

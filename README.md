@@ -18,14 +18,14 @@ Plotune is for engineers who build and test electronics and hardware. It links e
 
 | Plugin | Version | What it does |
 |---|---|---|
-| [`plotune`](plugins/plotune) | 0.1.7 | One connection to Plotune (`mcp.plotune.net`): requirements (RMS), Stream event history and cloud Nexus sessions, with orientation skills and the requirements-engineering skills. Replaces `plotune-stream` for gateway users. |
-| [`plotune-requirements`](plugins/plotune-requirements) | 0.11.0 | Portable continuous requirements engineering: Draft decomposition, independent approval governance, review, change impact and multi-agent delivery. |
-| [`plotune-nexus`](plugins/plotune-nexus) | 0.3.1 | Automotive engineering skills (CAN/DBC, A2L/XCP, UDS, AUTOSAR, safety and security work products) plus Plotune Nexus MCP workflows for hardware execution, artifacts and diagnostics. You enter your own Nexus device's MCP URL when enabling it. |
-| [`plotune-stream`](plugins/plotune-stream) | 0.2.2 | Connects to the Plotune Stream MCP (`stream.plotune.net`) and teaches safe, credit-aware querying of engineering event history. |
+| [`plotune`](plugins/plotune) | 0.2.0 | One connection to Plotune (`mcp.plotune.net`): requirements (RMS), Stream event history, cloud Nexus sessions and project files, with orientation skills and the requirements-engineering skills. Replaces `plotune-stream` for gateway users. |
+| [`plotune-requirements`](plugins/plotune-requirements) | 0.12.0 | Portable continuous requirements engineering: Draft decomposition, approval governance, review, change impact and multi-agent delivery. |
+| [`plotune-nexus`](plugins/plotune-nexus) | 0.3.2 | Automotive engineering skills (CAN/DBC, A2L/XCP, UDS, AUTOSAR, safety and security work products) plus Plotune Nexus MCP workflows for hardware execution, artifacts and diagnostics. You enter your own Nexus device's MCP URL when enabling it. |
+| [`plotune-stream`](plugins/plotune-stream) | 0.2.3 | Connects to the Plotune Stream MCP (`stream.plotune.net`) and teaches safe, bounded querying of engineering event history. |
 
 ## Install and update
 
-Users add the marketplace once per tool, then install the plugins they want. A new release reaches you when you update (see each tool below); releases are announced as [GitHub Releases](../../releases) tagged `<plugin>--v<version>`.
+Users add the marketplace once per tool, then install the plugins they want. A new release reaches you when you update (see each tool below); some versions are also tagged `<plugin>--v<version>`, by hand, so the [tags](../../tags) can be behind the table above.
 
 | Tool | Status |
 |---|---|
@@ -47,7 +47,7 @@ Users add the marketplace once per tool, then install the plugins they want. A n
 
 Update: `/plugin marketplace update plotune-plugins`, then `claude plugin update <plugin>@plotune-plugins`, then restart. Background auto-update is off by default; turn it on under **Marketplaces** in `/plugin`.
 
-`plotune` connects to the Plotune gateway at `https://mcp.plotune.net/mcp` (the same URL for everyone; sign in through OAuth and choose Read only or Full access). It bundles the requirements skills, so install it *instead of* `plotune-requirements`, not next to it.
+`plotune` connects to the Plotune gateway at `https://mcp.plotune.net/mcp` (the same URL for everyone; sign in through OAuth and choose Read only or Full access). It bundles the requirements skills, so install it *instead of* `plotune-requirements`, not next to it. Without a Plotune account, install `plotune-requirements`: it connects to nothing and works on a Google Sheet, SQLite or CSV workspace.
 
 `plotune-nexus` asks for **Your Nexus MCP URL** when you enable it (`http://<device-ip>/mcp` on your LAN, or `https://<device-uuid>.plotune.net/mcp`) and connects to *your* device. Change it later in `/config`.
 
@@ -69,7 +69,7 @@ copilot plugin install plotune@plotune-plugins
 copilot plugin install plotune-requirements@plotune-plugins
 ```
 
-Update: `copilot plugin marketplace update plotune-plugins`. Tested with Copilot CLI 1.0.107: all three plugins install (12 + 24 + 1 skills), `plotune-stream` registers its MCP server, and `plotune-nexus` correctly registers none (its per-user URL is Claude-only). Copilot reads the Claude manifests, so a Copilot user sees the same plugins and versions as a Claude Code user. `plotune` was added after that test and has not been installed with Copilot CLI yet.
+Update: `copilot plugin marketplace update plotune-plugins`. Tested with Copilot CLI 1.0.107: `plotune-requirements`, `plotune-nexus` and `plotune-stream` install with all their skills, `plotune-stream` registers its MCP server, and `plotune-nexus` correctly registers none (its per-user URL is Claude-only). Copilot reads the Claude manifests, so a Copilot user sees the same plugins and versions as a Claude Code user. `plotune` was added after that test and has not been installed with Copilot CLI yet.
 
 ### Cursor
 
@@ -77,28 +77,29 @@ Per Cursor's documentation, import this repository as a team marketplace (**Dash
 
 ### OpenCode
 
-OpenCode installs Git packages, so pin each plugin to its release tag. This registers the plugin's skills (release tags such as `plotune-stream--v0.2.0` are created by the release workflow when a version is merged, so they exist from that point on):
+OpenCode installs Git packages, so pin each plugin to one of its [tags](../../tags). Tags are made by hand and can be behind `main`; for a version without a tag, use the commit ID instead (not tested). This registers the plugin's skills:
 
 ```bash
-opencode plugin add "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v0.2.0::path:plugins/plotune-stream"
+opencode plugin add "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v0.2.1::path:plugins/plotune-stream"
 ```
 
 Update to a new release by adding the new tag and removing the old one:
 
 ```bash
-opencode plugin add    "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v0.3.0::path:plugins/plotune-stream"
-opencode plugin remove "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v0.2.0::path:plugins/plotune-stream"
+opencode plugin add    "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v<new>::path:plugins/plotune-stream"
+opencode plugin remove "git+https://github.com/plotune/plotune-plugins.git#plotune-stream--v<old>::path:plugins/plotune-stream"
 ```
 
-Notes: OpenCode's `plugin check` / `plugin update` did not recognise these Git entries in testing, and re-adding a moving branch stays on the cached version, so use tags. The adapter registers skills only; add MCP servers yourself in `opencode.json` (for `plotune`: a remote server at `https://mcp.plotune.net/mcp`). Tested with OpenCode 2.2.5: installing all three plugins from their GitHub release tags registered all 37 skills, and the tag-to-tag update flow was tested against a local clone.
+Notes: OpenCode's `plugin check` / `plugin update` did not recognise these Git entries in testing, and re-adding a moving branch stays on the cached version, so use tags. The adapter registers skills only; add MCP servers yourself in `opencode.json` (for `plotune`: a remote server at `https://mcp.plotune.net/mcp`). Tested with OpenCode 2.2.5: installing all three plugins from their GitHub release tags registered all their skills, and the tag-to-tag update flow was tested against a local clone.
 
 ## How releases work
 
 1. Change a plugin; bump it with `python tools/bump_version.py <plugin> <version> --note "…"` (updates every manifest, this table and the changelog).
-2. CI on the pull request checks everything agrees and that every changed plugin has a higher version. (Branch protection is not available on this plan, so nothing *blocks* a direct push to `main`. Instead the same version check runs on every push to `main`, flagging an un-bumped change, and the release workflow re-runs it, plus the consistency checks, before it tags anything, so an un-bumped push is never released.)
-3. Merge to `main`. The `release` workflow tags `<plugin>--v<version>` and publishes a GitHub Release from the changelog.
+2. Run the checks in [AGENTS.md](AGENTS.md) by hand; `check_version_bumps.py` finds a changed plugin without a higher version. This repository has no CI.
+3. Merge to `main`. That is the release for Claude Code, which only delivers an update when `version` changes.
+4. For OpenCode, tag the version by hand: `python tools/release_plan.py` lists the versions without a tag, with their release notes.
 
-Claude Code only delivers an update when `version` changes, which is why step 2 exists. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/adding-a-plugin.md](docs/adding-a-plugin.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/adding-a-plugin.md](docs/adding-a-plugin.md).
 
 ## Repository layout
 

@@ -94,7 +94,7 @@ For CAN ISO-TP targets, pass the owning CAN interface lease `session_id` as `lea
 
 ## Step 4 — Send UDS Requests
 
-**Read DTC summary (0x19 0x02 with status mask 0xFF):**
+**Read DTCs that are failing now (0x19 0x02 with status mask 0x01):**
 ```
 send_uds_request(
   target={"transport": "can_isotp", "channel": "can0", "tx_id": "7E0", "rx_id": "7E8", "addressing_mode": "normal"},
@@ -143,7 +143,8 @@ Preserve all NRCs and raw response bytes in your output. Do not collapse them in
 | NRC | Meaning | Action |
 |---|---|---|
 | 0x78 | Response pending | Increase `max_response_pending_wait_seconds` |
-| 0x7F | Service not supported | Check which diagnostic session is active |
+| 0x11 | Service not supported | The ECU does not implement it; do not retry |
+| 0x7F | Service not supported in active session | Check which diagnostic session is active |
 | 0x22 | Conditions not correct | Check ignition state or required prior step |
 | 0x24 | Request sequence error | A prerequisite step was skipped |
 | 0x25 | No response from subnet component | Network routing issue; check DoIP path |

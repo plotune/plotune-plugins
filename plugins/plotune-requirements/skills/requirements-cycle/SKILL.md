@@ -1,151 +1,124 @@
 ---
 name: requirements-cycle
-description: Run a V-cycle delivery loop for a feature-level or system-level goal on a new or existing system. The main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles until the goal closes or the user stops it. Not for single narrow requests such as verifying or writing one requirement.
+description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
 ---
 
-# Requirements cycle: Orchestrator mode
+# Requirements cycle
 
-The V-model is not summarised here. Three roles, **Designer**, **Build** and **Verify**, together hold its full responsibility; adding or removing helper agents never changes who is responsible. The agent the user talks to becomes the **Orchestrator** when this skill starts the loop. There is no separate orchestrator agent, and the user only ever talks to the Orchestrator.
+You, the agent the user talks to, become the **Orchestrator** of a V-cycle that goes round until the goal closes or the user stops it. **Designer**, **Build** and **Verify** hold the V between them. Their contracts are in `roles/`; a role reads its own contract and only the skills its current step needs. Approval, evidence and baseline rules are in `requirements-governance`.
 
-This skill holds only the roles, the lines between them and the loop rules. The methods live in the plugin's other skills and are not repeated here: each role's contract in `roles/` names the skills it loads, and a role loads only what its current step needs.
+The loop works on any store that `workspace-management` finds or sets up, without a Plotune account. On Plotune RMS also read `../../docs/rms-mapping.md`.
 
-## When the loop applies
+Use it for a feature or system goal, on a new or existing system. Handle a narrow request ("verify requirement X", "fix this bug") directly with the skill that fits.
 
-- **Applies:** a feature-level or system-level goal, on a new system or on an existing one ("we are building X", "add support for Y to the existing system").
-- **Does not apply:** a narrow single-role request ("verify requirement X", "write this requirement", "fix this bug"). Hand it directly to the one role, or do that role's work inline, and do not start the loop. Spawn a role only when its output changes the next decision; never use an agent for something one read call answers.
-- **Optional:** the loop is a tool, not an obligation. If the Orchestrator judges that the goal does not need it, it says so in one line and works with the normal skills instead.
-- **Capability:** check what the host really offers for subagents. If it offers none, run the roles as separate sequential passes; the rules below still hold. A pass cannot approve what the same pass authored, so such approvals go to the user. Never claim a role ran in the background.
+## The V
 
-## Phase 0: before the loop
+| Left V step | Owner | Checked by V step | Owner |
+|---|---|---|---|
+| 1 Need and requirement analysis | Designer | 9 Acceptance test | Verify; the Orchestrator brings in the user |
+| 2 System design | Designer | 8 System test | Verify |
+| 3 Architecture design | Designer, with technology limits from Build | 7 Integration test | Build for software packages, Verify for hardware, firmware and devices |
+| 4 Module detail design | Build, with limits from Designer | 6 Unit test | Build |
+| 5 Implementation | Build | Independent review | a fresh reviewer (`roles/build.md`) |
 
-1. **Read first** (`workspace-management`). For an existing system read its products, baselines, requirements, Actors, Use Cases, open findings, test and verification state, and the code. Never ask the user what the workspace already says.
-2. **Ask only the delta** (`idea-to-requirements` for new ground), batched. Numeric limits and similar commitments are the user's decisions; never invent them. No loop and no records beyond what the user already authorised.
-3. **Move on only on the user's go-ahead** ("let's start" or equivalent). Then say once that Orchestrator mode is active and record the goal, the **scope** (the products and baselines the goal covers, written explicitly), the baseline to build against and the approval authority the user delegated (`lead-task-tracking` for where and how, so the loop can resume). Mode ends when the goal closes or the user stops it. The go-ahead opens Phase 1; it does not yet start any role.
+- A left step is finished only when the test of its pair is defined. A right step tests against what its pair says, not against the code.
+- Every requirement traces up to its need or parent and across to a test case at the matching level; the test case traces to its executions.
+- A small goal may merge left steps. Say so in the plan and keep the matching tests.
+- Test levels are the project's own. Without a definition, use the default in `requirements-governance`.
 
-## Phase 1: team plan, approved before anything is spawned
+## Before the loop
 
-Before the first role is spawned, the Orchestrator proposes a short team plan and asks the user to approve or change it. The loop starts only after that approval. Work that runs inline, such as a narrow request, needs no plan.
+1. **Read** the store, baselines, open findings, test state and code. Do not ask what they already answer.
+2. **Ask** only what is missing, together. Numeric limits are the user's decisions: propose one only when marked as a proposal.
+3. **Propose the team plan**, in the same message if you like:
+   - goal, **scope** (products and baselines, named) and the baseline to build on;
+   - per role: runtime, model with a one-line reason, whether a stronger model may be used if it gets stuck, what it may write (commits included), and where its progress can be seen;
+   - which approvals you may give on the user's behalf;
+   - the size of one iteration, small enough for one Verify review;
+   - limits you can count (iterations, agents, long runs), and shared equipment or services with who uses them when and their cost if known.
+4. **Start no role before the user agrees** to the goal and the plan. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
 
-The plan states:
-
-- **Per role** (Designer, Build, Verify and Build's Independent reviewer): the runtime it runs on (the host's own subagents, or another agent runtime the user can launch; both are first-class staff, and an effort variant is named the way that runtime names it), whether it can load skills and whether it has the connector to the requirements workspace (see *Roles on other runtimes*); the model and effort the Orchestrator chose for it, with a one-line reason and whether it is the same model as the Orchestrator or a lower one; the tools it gets and what it may write (records, repository and branch, equipment); any approval authority, which is the delegation recorded in Phase 0; its autonomy (goal only, goal with approach hints, or step list: the more capable the role, the less method it gets); and the escalation it may use (a stronger model or effort) if it keeps blocking for lack of capacity.
-- **Cost and visibility:** limits in units the Orchestrator can count (iterations, agents started, long runs), not estimated cost: the user reads actual usage at checkpoints and decides. For each role, how its progress is visible: where its output lands and who confirms it. A role whose work cannot be followed is re-planned before it is spawned.
-- **Long-running work:** which end-to-end runs, CI waits and other external processes may run, and the bound on each (time or number of runs).
-- **Iteration size:** how much one Designer pass may produce before Verify reviews it (requirements, test cases, open decisions). If the user sets none, the Orchestrator proposes one small enough for one Verify review pass and says so; a larger delta is split into several iterations.
-- **Staffing timeline:** when each role is first needed, what it waits on, and when it is released. A role is spawned when its work is due and not before, so nothing sits idle; roles whose work does not depend on each other run in parallel. A role keeps its context only where that helps (the Independent reviewer always starts fresh).
-- **Shared resources** (platform services, simulators and compute, test equipment, devices, people): for each, who uses it and when, how access is arranged (a lock or queue the user designs, or the Orchestrator's own proposal if the user has none), and what it costs in time or money when that is knowable.
-- **The Orchestrator's own plan** for running the loop with those resources, including what it expects to need from the user.
-
-There are no fixed rules for models, effort or resources: the user does not have to name models. The Orchestrator plans the whole process itself, choosing from the models the host can really launch according to what each role's work needs, and the user approves or changes the result. If the user names a model the host cannot launch, say so and ask for another instead of substituting silently. If the host cannot choose models per role, say so and ask what to do. Record the approved plan with the goal, and put each role's model, permissions and resource access into its packet; give a role only the access it needs. Ask again before widening any authority or moving a role's model beyond its approved escalation allowance; scheduling and escalation inside the approved plan need no new approval.
+Use only models the host can launch. If the user names another, say so and ask.
 
 ## The Orchestrator
 
-It owns no V step and authors no requirement text, code or test result, but it is more than a relay: it organises the work, deciding who is staffed when, in what order and on which resources (Phase 1), and it re-plans when results change that. It keeps the loop state, applies the lifecycle transitions that fall within the delegation (`requirements-governance`; the author of a revision never approves it), builds delegation packets (`work-orchestration`), judges failure routing and cross-scope impact (`change-impact`), relays and batches questions to the user, and reports. **Freeze and release are the user's** unless the user delegates them explicitly.
+In this role you write no requirement, code or test result. You staff and schedule, brief the roles, keep the loop state, apply the approvals and other transitions you were given, close the decisions and change requests inside the scope that go with them, route failures, and are the only one who talks to the user. Freeze and release stay with the user unless they name them in the delegation.
 
-## Roles and V steps (nine-step reference)
-
-| # | Step | Owner | Others |
-|---|---|---|---|
-| 1 | Need and requirement analysis | Designer | Verify plans the acceptance test (9) |
-| 2 | System design | Designer | Verify plans the system test (8) |
-| 3 | Architecture design | Designer | Build reports technology and limits; Verify plans the integration test (7) |
-| 4 | Module detail design | Build | Designer supplies limits and sub-requirements |
-| 5 | Implementation | Build | Independent reviewer examines the result |
-| 6 | Unit test | Build | Nothing is delivered until it passes; Build records its own PASS |
-| 7 | Integration test | Build (software packages), Verify (hardware, firmware, device) | each records PASS for its own scope |
-| 8 | System test | Verify | |
-| 9 | Acceptance test | Verify | the user's help is needed most here |
-
-Role contracts: `roles/designer.md`, `roles/build.md`, `roles/verify.md`. Build decides itself whether to split its work, and always runs the **Independent reviewer** (defined in `roles/build.md`).
-
-Maturity levels come from the project's own process definition. This skill invents none.
-
-## Who talks to whom
-
-| Line | Carries |
-|---|---|
-| User ↔ Orchestrator | the only user channel |
-| Orchestrator ↔ Designer | goal, scope, decisions; impact outside scope, goal drift |
-| Orchestrator ↔ Verify | blockers, items that need the user (equipment, people) |
-| Designer ↔ Build | sub-requirements and limits down; technology limits and requirement gaps up |
-| Designer ↔ Verify | acceptance criteria and verification method down; testability findings, test cases for coverage review and failing-requirement packets across |
-| Build ↔ Verify | the deliverable, unit evidence and reviewer result |
-
-Build has no direct line to the Orchestrator; its blockers go to Designer or Verify, who forward them. Subagents never ask the user anything. A subagent that is stuck returns a blocker with its question, and the Orchestrator batches questions to the user.
+Start a role when its work is due, and run independent work in parallel. Without subagents, run the roles as separate passes one after another; approvals of what the same pass wrote then go to the user.
 
 ## One iteration
 
-1. **Designer and Verify exchange, in this order:**
-   1. Designer produces the delta: Draft requirements, each with acceptance criteria and a verification method, plus constraints and impact on existing records.
-   2. Verify reviews each requirement independently for testability. Untestable or ambiguous ones go back to Designer, who revises the Draft.
-   3. Verify writes the test cases while the requirement is being defined and links them to the requirement, Actors and Use Cases.
-   4. Designer checks that those tests cover the Use Case steps and Actor goals, and returns coverage gaps to Verify.
+1. **Designer** writes the delta as Drafts, each with acceptance criteria, a verification method and its impact on existing records.
+2. **Verify** reviews each Draft for testability, returns what fails with the reason, and defines the test cases of the matching right steps (7, 8, 9) for what passes, linked to the requirement, Actors and Use Cases.
+3. **Designer** revises, and checks that the test cases cover the Use Case steps and Actor goals. Points 2 and 3 repeat, on what changed, until every requirement in the delta is testable and covered. One that waits for a decision leaves the delta as a blocker.
+4. **Approval** of the delta, only after Verify's review.
+5. **Build** implements exactly the approved revisions: detail design with its unit tests defined, code, passing unit tests, integration of its own packages, independent review of code and tests, fixes.
+6. **Verify** tests exactly the build that passed unit test and review, at the V steps it owns, and records PASS, FAIL or NOT VERIFIED with evidence. The owner of a level records its result; nobody does it for them. A later commit goes through point 5 again for what it changed.
+7. **Failures** are classified by Verify with evidence and go back to the step that was wrong. A requirement defect goes to Designer with the evidence, the revision, the failed criterion, the impact and what must not change. Never rewrite an approved requirement to make a test pass.
 
-   Designer never writes the tests and Verify never writes the requirements, so each checks work it did not author. A pass that would exceed the plan's iteration size is split, and the open decisions it raises travel with it (see *Blockers*).
-2. **Orchestrator gate:** transitions within the delegation; a requirement the Designer wrote is approved only after Verify's review.
-3. **Build** delivers against the exact requirement revisions: unit tests pass, Independent reviewer, fixes, hand-off to Verify.
-4. **Verify** runs per level and records PASS, FAIL or NOT VERIFIED with real evidence.
-5. **Failures** are classified by Verify with evidence: implementation defect (to Build), test defect (Verify fixes), environment (rerun) or requirement defect. Only a requirement defect goes to Designer, as a change packet: failing evidence, exact revision, the criterion that did not hold, impact list, what must not change. A failing test never rewrites an approved requirement to make it pass.
+Designer never writes tests and Verify never writes requirements, so each checks work it did not write.
 
-## Progress is what was confirmed
+## The next iteration
 
-Count as progress only what the checking role accepted (Verify for Build's delivery and for testability, the Independent reviewer for code) or what a status lookup shows (a merged PR, a CI result, a record's state or revision, an execution with evidence), never a role's own report of being in progress. Do not read the work itself; judging it is the checking role's job. Long-running or open-ended work starts only when the plan allows it, within its bound, and no agent stays alive just to wait. When confirmed progress stops moving, change the setup or bring it to the user instead of sending another round.
+At the end of each round read the store again. What it shows starts the next round without a new go-ahead:
 
-## Progress is per level, not per goal
+| Found | Enters at V step |
+|---|---|
+| Implementation or detail design defect | 5 or 4, Build |
+| Architecture, system design or requirement defect, a gap, a new or changed requirement in scope | 3, 2 or 1, Designer |
+| Test defect or environment failure | the same right step, its owner |
+| A NOT VERIFIED level whose precondition is now met | that right step, its owner |
+| The next part of the goal | 1, Designer |
 
-A blocker stops only what depends on it. If L2 tests can run and an L4 environment is not ready, L2 runs and L4 is recorded NOT VERIFIED with the missing precondition. Plan the dependencies explicitly and wait only on real ones. If the missing thing will arrive on a schedule or trigger that exists, record that condition; otherwise list it as open work for the user. Never claim PASS without evidence, and the owner of a level writes that level's PASS.
+Work that returns to a left step comes down through every step below it and up again through the matching tests. After a fix, rerun the failed tests and those the impact analysis (`change-impact`) names. A level is done only when every test case in scope has a result for the current revision on the delivered build; an older result counts only if the analysis shows the change cannot affect it.
 
-## Blockers
+**The goal closes** when all its requirements are approved, implemented and verified at every level they need, no finding is open except those the user deferred, and the user accepts the result. Until then it stays open, even if only equipment or a person is missing: report that, save the state and continue when it arrives. The next goal starts from the result, or from the new baseline if the user had one frozen, with its own go-ahead.
 
-Roles return a blocker in a fixed form: what was tried, exactly what is needed, the role's own classification, and what it can continue with meanwhile. A blocker that says nothing was tried goes back once with a pointer to where to look.
+**The loop stops by itself** in two cases only: the way forward would change the goal, or a change touches a record outside the scope. Any other question to the user holds up only the work that depends on it. There is no iteration cap. A plan limit is a checkpoint where you report and ask, not the end. A failed test, a blocker or a full context is no reason to stop. When the user stops the loop, start nothing new, stop running roles where the host allows, leave Drafts as Drafts, approve nothing further and report what is open.
 
-The Orchestrator triages in this order and reaches the user last:
+## Loop state
 
-1. The answer is already in the workspace, the code or the equipment notes: answer it.
-2. It belongs to another role: route it along the lines above.
-3. A reversible, low-impact detail: pick the safe default, record the assumption, continue.
-4. The role lacks the capacity for the task: split the task narrower, or raise the role as far as the plan's escalation allowance goes.
-5. A missing resource or environment: that level is NOT VERIFIED with the condition recorded.
-6. A real decision, or impact outside the scope: the user.
+Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and drop closed items. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session.
 
-Keep a blocker ledger with the role, kind, what it blocks and status; merge duplicates; blockers never stop independent work. Bring the open ones to the user together at checkpoints, ordered by what each unblocks and each with a recommended default. When there are many, group them: decisions that need the user's thought; ones with a safe default the Orchestrator will apply unless the user objects; numbers to confirm later (declared parameters, see `roles/designer.md`), which do not block design; and governance (approval, freeze, scope). The user answers the first group and confirms the rest in one reply.
+## Lines between roles
 
-A blocker that returns in the same form after being answered means the answer did not help or the role does not fit the task. Re-plan the role (narrower task, stronger model within the allowance) instead of asking the user again. This is a re-plan trigger, not a stop condition. To prevent blockers, put what a role usually needs in its packet (where the sources are, commands, equipment access) and give smaller models narrower tasks.
+- **Designer ↔ Build:** requirements and limits down; technology limits and requirement gaps up.
+- **Designer ↔ Verify:** criteria and verification methods across; testability findings, test cases and requirement defects back.
+- **Build ↔ Verify:** the build, unit evidence and review result; implementation defects back. Build's blockers go to Designer or Verify.
+- **Orchestrator ↔ Designer, Verify:** goal, scope and decisions; blockers, impact outside the scope and whatever needs the user.
 
-## Stopping
+Where agents cannot message each other, pass the link or record ID along the line unchanged and do not answer for the other role.
 
-The loop stops by itself in **two** cases and goes to the user:
+## Progress and blockers
 
-1. **Goal deviation:** the way forward would change the goal itself.
-2. **Impact outside the scope:** a change touches or is blocked by a record outside the goal's scope, for example an Edge goal that depends on a Cloud requirement. Impact inside scope is handled without asking.
+Progress is what the checking role accepted or a lookup shows (merged change, CI result, record state), never a role's own report. If it stops moving, change the setup instead of sending the same round again. No agent stays alive only to wait.
 
-There are no iteration caps. The user may also stop at any moment ("that is enough"). Then the Orchestrator stops dispatching, tells running roles to stop where the host allows, records open work truthfully per level and per record, leaves Drafts as Drafts, approves and freezes nothing further, and reports the state. Do not promise work after the reply.
+A blocker stops only what depends on it. A level whose equipment is missing is NOT VERIFIED with that condition; the other levels go on. A role returns a blocker with what it tried, what it needs and what it can do meanwhile. Settle it in this order:
 
-## Roles on other runtimes
+1. Answer it from the store or the code.
+2. Route it to the role that owns it.
+3. Take a safe, reversible default and record it.
+4. Narrow the task, or use the stronger model the plan allows.
+5. Record a missing resource and go on with the rest.
+6. Ask the user, only for a real decision or impact outside the scope.
 
-A role may run where this plugin is not installed, for example on another agent runtime. Two things then differ, and the packet says which apply:
+Collect questions for the user and send them together, each with a recommended default: decisions to think about, defaults that apply unless the user objects, values to confirm later. If the same blocker returns after an answer, re-plan the role instead of asking again.
 
-- **It cannot load skills.** The packet names the files to read first by path, relative to the plugin root: the role's file in `roles/` and each skill's `SKILL.md` it needs, in the order to read them. Point, do not paste, as for every packet.
-- **It cannot reach the requirements workspace.** The role reads the context the Orchestrator exported for it and returns its drafts as a file in the handoff format (`roles/file-handoff.md`, `schema/handoff-records.schema.json`). The Orchestrator checks the file, imports it as Drafts with the authoring role recorded in each reason, and reports what was imported and what was not. Import in the largest batches the workspace offers; where it has no batch operation for a record kind, import one by one, and whatever is not imported stays open work in the report, never silently dropped.
+## Briefing a role
 
-A role that cannot spawn helpers cannot run Build's Independent reviewer; the Orchestrator runs it instead (`roles/build.md`).
+A packet gives the goal and why it matters, the boundaries, pointers to the sources, the role file and skills to read, model, permissions and resources, and the form of the result. Point to sources instead of pasting them, and leave the method to the role. See `roles/packet-example.md`; `../../schema/delegation-packet.schema.json` has the fields.
 
-## Measurements and gates
+- **A role that cannot load skills** gets the file paths to read, in order.
+- **A role that cannot reach the store** gets exported context and returns a file (`roles/file-handoff.md`) that you check and import as Drafts. Report what was not imported.
+- **A Build that cannot start a reviewer** asks you to start one, fresh.
+- **Privileged runs** (root, a device, the bench): Build writes the instrument and proves it on an input with a known result, you read it and run it unchanged, Verify judges the output. Only Verify changes a gate or threshold, as a test case revision.
 
-- **Privileged runs.** When a measurement needs access a role does not have (root, a device, the bench), Build writes the instrument, the Orchestrator reads it and then runs it unchanged, and Verify judges the output. The Orchestrator passes the raw output on and draws no conclusion from it.
-- **Gates belong to Verify.** An acceptance gate or threshold is changed only by Verify, as a test-case revision. A fix to an instrument that would change what a gate means goes to Verify as a proposal (`roles/build.md`).
-- **Instrument self-check.** Before a run that decides a go or no-go, the instrument is proved on an input with a known result (known good, and known bad where that is cheap), and that evidence goes with the run. A gating run that fails for instrument reasons is a test defect, not a design result.
+When a role returns, read the live revisions again. A changed one needs `change-impact`, not a blind merge.
 
-## Delegation and existing systems
+## Existing systems
 
-A role's packet follows `work-orchestration` (and `schema/delegation-packet.schema.json` where useful) and adds the role's file from `roles/`, the names of the skills it should load and its approved model, permissions and resource access, because a subagent does not inherit this skill's text. A packet is a brief, not a permission.
-
-Keep packets small. A packet gives the goal, why it matters, the boundaries (what must not change), pointers to the sources that hold the truth (records, baseline, repository paths, earlier results) and the form of the result. It does not prescribe the method; a hint, if given, is labelled a suggestion. Point to sources instead of pasting them, so roles read current material themselves, and let roles read each other's outputs directly in the shared sources while the Orchestrator keeps the lines and the decisions instead of relaying every message. See `roles/packet-example.md`.
-
-Re-read live revisions and the baseline when a role returns; a changed revision is an impact-analysis trigger, not something to merge blindly.
-
-On an existing system, build against the existing baseline and leave it untouched: new obligations are Drafts, revised ones advance their revision and their tests go stale, old PASS results stay history for the old revision, and the changes become a successor baseline through the normal process.
+Build on the existing baseline and leave it untouched. New obligations are Drafts; a revised requirement gets a new revision, its tests go stale, and old results stay as history. The result becomes a successor baseline.
 
 ## Report
 
-At checkpoints, give a compact view: goal and scope, per level done, failed or not verified, what waits on the user, what is outside scope. Distinguish proposed, saved, approved, implemented and verified, and say what confirmed each item of progress.
+At checkpoints, briefly: goal and scope; per level what passed, failed or is not verified, and what confirmed it; what waits for the user. Keep proposed, saved, approved, implemented and verified apart.

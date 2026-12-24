@@ -20,8 +20,8 @@
     "logo": "./assets/logo.png"
   },
   "name": "plotune-requirements",
-  "version": "0.11.0",
-  "description": "Portable continuous requirements engineering with proactive Draft decomposition, independent approval governance, requirements review, change impact, and multi-agent delivery.",
+  "version": "0.12.0",
+  "description": "Portable continuous requirements engineering with proactive Draft decomposition, approval governance, requirements review, change impact, and multi-agent delivery.",
   "author": {
     "name": "Veysel Kantarcılar"
   },
@@ -54,7 +54,7 @@
     "Automotive SPICE",
     "requirement decomposition",
     "draft requirements",
-    "independent approval"
+    "approval"
   ],
   "skills": "./skills",
   "homepage": "https://github.com/plotune/plotune-plugins/tree/main/plugins/plotune-requirements",

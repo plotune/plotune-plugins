@@ -1,6 +1,6 @@
 # File handoff
 
-For a role that cannot reach the requirements workspace, for example a role on another agent runtime. The role reads context the Orchestrator exported for it and returns its drafts as one JSON file. The schema is `schema/handoff-records.schema.json` (format `plotune-handoff-records/1`).
+For a role that cannot reach the requirements workspace, for example a role on another agent runtime. The role reads context the Orchestrator exported for it and returns its drafts as one JSON file. The schema is `schema/handoff-records.schema.json` in the plugin folder (format `plotune-handoff-records/1`).
 
 ## The role
 

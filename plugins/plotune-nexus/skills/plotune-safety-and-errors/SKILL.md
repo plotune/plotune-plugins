@@ -102,7 +102,8 @@ Nexus MCP errors are structured for agents. When a tool returns an error:
 | Interface already leased | Another session holds the lease | Ask user whether to wait or cancel the other session |
 | Device unreachable | Device is offline, remote access is off, or the managed tunnel is down | Inform user; check the device's tunnel settings and connectivity |
 | UDS NRC 0x78 response pending | ECU is still processing | Use `max_response_pending_wait_seconds` — do not resend |
-| UDS NRC 0x7F service not supported | Service not available in current session or security level | Check session state; may need SecurityAccess first |
+| UDS NRC 0x7F service not supported in active session | The service exists but not in this diagnostic session | Switch to the session that allows it |
+| UDS NRC 0x11 service not supported | The ECU does not implement the service | Do not retry; check the ECU's diagnostic description |
 | UDS NRC 0x22 conditions not correct | ECU precondition not met | Check ignition state, engine state, or required prior step |
 | Job not found | Job ID is stale or from another session | Call `list_jobs_tool()` to find current job IDs |
 
@@ -117,8 +118,7 @@ Run this at the end of every hardware workflow and before stopping on any error:
 - [ ] `stop_record_can(job_id)` / `stop_record_xcp(job_id)` / `stop_record_uart(job_id)` for recordings not at terminal state
 - [ ] `cancel_job_tool(job_id)` for any job that should not continue running
 - [ ] `close_uart_session(session_id)` for each UART session opened
-- [ ] `stop_record_uart(job_id)` for any UART recording still running
-- [ ] `stop_container(name)` for each container started by this task
+- [ ] `stop_container(container_id_or_name)` for each container started by this task
 - [ ] `detach_usb_can(interface_name)` for any USB CAN adapter attached temporarily
 - [ ] `delete_can_interface(interface_name)` for any virtual CAN interface created for this task
 

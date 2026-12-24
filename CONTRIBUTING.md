@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. Plugin changes are small and mechanical; the tooling in `tools/` does most of the bookkeeping and CI on pull requests checks the rest.
+Thanks for helping. Plugin changes are small and mechanical; the tooling in `tools/` does most of the bookkeeping.
 
 ## Set up
 
@@ -20,8 +20,8 @@ node --test tools/tests/opencode-adapter.test.mjs                          # Ope
    python tools/bump_version.py <name> <new-version> --note "what changed"
    ```
    Use a patch bump for fixes, minor for new skills or behaviour, major for breaking changes. This updates every manifest, the README table and `CHANGELOG.md` together.
-3. Run the checks listed in [AGENTS.md](AGENTS.md). CI runs the same ones.
-4. Open a pull request. Merging to `main` is the release: the `release` workflow tags `<plugin>--v<version>` and publishes a GitHub Release from the changelog.
+3. Run the checks listed in [AGENTS.md](AGENTS.md). This repository has no CI, so nothing else runs them.
+4. Open a pull request. Merging to `main` is the release for Claude Code. Tags (`<plugin>--v<version>`) are made by hand; `python tools/release_plan.py` lists the missing ones.
 
 Changes that only touch a plugin's `README.md`, `CHANGELOG.md`, `tests/` or `evals/` need no bump (users do not receive those as behaviour).
 
@@ -45,8 +45,6 @@ claude plugin eval . --runs 1 --ablation none --max-cost-usd 2 --no-publish
 ```
 
 Results land in `evals/results/`, which is git-ignored.
-
-You can also run them in CI: Actions → **evals** → *Run workflow* (needs an `ANTHROPIC_API_KEY` repository secret; without one the job exits after printing a notice). It is manual and cost-capped, never automatic.
 
 ## Security and conduct
 
