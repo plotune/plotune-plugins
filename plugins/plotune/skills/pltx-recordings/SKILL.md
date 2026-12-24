@@ -33,12 +33,13 @@ If a tool already recorded in its own format, keep that file as the original. Co
 
 ## If you record data
 
-1. **Name channels and give units** before you start; the channel list cannot grow later. Put what a reader will need in `meta`: rig, software version, test, result if known. Values are strings. Never put secrets there.
-2. **Use Unix seconds** as time. Times must not go backwards within a channel.
+1. **Name channels and give units** before you start; the channel list cannot grow later. Put what a reader will need in `meta`: rig, software version, test, result if known. Values are strings. Never put secrets there. **Keep names and units identical when a test is repeated:** `compare` matches channels by name, and "deg" is not "deg before TDC".
+2. **Use Unix seconds** as time. A simulation may start at 0 instead; say in `meta` that it is a simulation. Times must not go backwards within a channel.
 3. **Commit every 1 to 10 seconds.** This is the step that is easy to miss: without `commit()` the writer holds about a million samples in memory, and a channel that stays silent stops automatic commits altogether. After a commit, no channel may go back before the last committed time, so write every channel's batch first, then commit.
 4. **Write in batches**, not one sample per call.
 5. **Note events as they happen** in a text channel: "supply switched on", "fault injected".
 6. **Close the file** (use `with`). Then run `pltx verify`, and report the path, the time span and any gaps you know of.
+7. **Keep an index when recordings pile up:** one small CSV next to them with a row per file (file, run, design, software, result). Add the row when the recording ends.
 
 A complete recorder and converters for CAN logs and MF4 are in [recipes.md](recipes.md).
 
@@ -48,7 +49,7 @@ On a microcontroller, use the C99 writer (no `malloc`, about 8 KB of RAM): https
 
 ## If you analyse data
 
-Work from small to large. Do not print or load a whole recording to answer a question about one moment.
+Work from small to large. Do not print or load a whole recording to answer a question about one moment. With many recordings, find the right one in their index file first; if there is none, build it from the `meta` in `pltx info --json` of each file.
 
 ```sh
 pltx info run.pltx --json                              # 1. channels, units, span, meta
@@ -70,7 +71,7 @@ pltx read run.pltx -c motor.current --from 41 --to 43 --json   # 5. raw samples 
 pltx compare good.pltx bad.pltx --changed --json
 ```
 
-It lists the channels that changed by 10% or more, largest first. The percentage says how unusual a change is for that channel, not how serious. Check every channel named in `possible` with `overview`: a fault in only part of the run often ends up there. An empty list is not proof that the runs are equal, since a time shift or another frequency does not show.
+It lists the channels that changed by 10% or more, largest first, and shows `unit_b` where the units differ. The percentage says how unusual a change is for that channel, not how serious. Check every channel named in `possible` with `overview`: a fault in only part of the run often ends up there. An empty list is not proof that the runs are equal, since a time shift or another frequency does not show.
 
 **Remote files:** every command also takes `s3://bucket/key` (credentials from the `AWS_*` variables; `AWS_ENDPOINT_URL` for R2 or MinIO) or an `https://` URL whose server supports byte ranges. A short window costs a few requests. For statistics over whole channels, or many questions about one file, download it first. If `overview` stops with exit code 2 and an estimated size, add `--scan` only when reading that much is acceptable.
 
