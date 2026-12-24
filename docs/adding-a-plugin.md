@@ -21,4 +21,4 @@
 
 ## Before opening the PR
 
-Run the checks in [AGENTS.md](../AGENTS.md). CI runs the same ones.
+Run the checks in [AGENTS.md](../AGENTS.md). This repository has no CI, so nothing else runs them.

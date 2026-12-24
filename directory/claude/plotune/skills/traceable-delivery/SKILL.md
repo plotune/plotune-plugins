@@ -1,26 +1,19 @@
 ---
 name: traceable-delivery
-description: Ensure authorized engineering tasks, PRs and test activities are tied to exact user-owned requirement IDs/revisions, with truthful verification evidence and handoff records.
+description: Use when implementing, testing or opening a pull request for work that is based on requirements. Ties the work to exact requirement IDs and revisions and records real evidence.
 ---
 
-# Portable traceable delivery contract
+# Traceable delivery
 
-Use `workspace-management` before governed work. The **selected user's** bound workspace is authoritative; repository Markdown may contain generated read-only snapshots, summaries or links but does not become a competing writeable source by default. Never assume a particular Sheet, GitHub organization or product.
+Resolve the store with `workspace-management`. The rules on approval, evidence and frozen baselines are in `requirements-governance`; tasks and handoffs are in `work-orchestration`.
 
-- Every actual lead task, issue and PR should identify the scoped requirement **ID and exact revision** from the live store or frozen snapshot. A link expresses intended trace/coverage, not PASS.
-- Keep each top-level agent session's task distinct. Subagents report to the lead; they do not create duplicate ownership rows. Claim/reconcile using actual supported integrations and identifiable session state; do not invent agents, tests, dates or tool actions.
-- Record work progress truthfully. `Review` means an artifact awaits review, not qualified. `Done` means the authorized goal is complete, evidence/checkpoints saved, no required work pending.
-- Before accepting delegated work, inspect relevant open Change Requests and unresolved Review Findings against the task’s exact requirement revisions. Keep test case, execution/run and verification evidence distinct. For each actually executed test, persist requirement ID+revision, tested configuration/build, method, result, scope/coverage, stage/maturity definition if configured, date, actor and immutable or retrievable artifact link. Physical/operational tests are not substitutes for code tests, nor vice versa.
-- If something was not exercised, record NOT VERIFIED or BLOCKED, not PASS. A PR review, merge or simulation cannot independently qualify physical system behavior; a Frozen baseline is not test evidence.
-- Preserve Frozen baseline snapshots, accepted normative text and version history; create successor Draft baseline for changed scope. Keep product version, requirement revision and baseline ID separate.
-- Use exact mappings such as `Verifies: <requirement-id> rev <n>` at the end of an applicable board/PR report (actual IDs only). Their presence does not imply test PASS.
+1. Find the authorised scope: requirement IDs with their exact revisions, from the live store or a frozen baseline. Repository Markdown is a copy, not the source.
+2. Check the open change requests and findings on those requirements, and what is already implemented.
+3. Implement and test that scope only.
+4. In the task and the pull request name what it covers, for example `Verifies: <requirement-id> rev <n>`. This states intent, not a PASS.
+5. For every test that really ran, record the requirement ID and revision, build and setup, method, level, result, coverage, date and evidence link. What did not run is NOT VERIFIED or BLOCKED. Code tests do not replace physical tests, or the other way round.
+6. Before you hand over or merge, read the live revisions again. A changed requirement calls for `change-impact`. Merge or release only as the project's policy and the user allow.
 
-## Concurrent discovery and engineering
+If delivery shows that a lower-level requirement is missing, save it as a `Draft` with `requirement-decomposition` and carry on with the agreed scope. The Draft does not widen that scope or change the frozen baseline.
 
-An implementation task may consume an explicitly authorized frozen baseline or exact requirement revision snapshot while the same conversation continues newer draft/discovery work. Keep those contexts distinct. On delegated output/PR review, re-read live revisions and baseline state before integration; changed requirements are an impact-analysis trigger, not permission to rewrite history or assert tests still apply. Coordinate file/record ownership and capabilities using `work-orchestration`. Multiple tasks may belong to one parent session; statuses and evidence are tracked by task, not by chat.
-
-On discovering a genuine missing lower-level requirement needed for delivery, compose `requirement-decomposition` and save an auditable `Draft` child when your actual project/delegation permits Draft writing; do not wait for a separate user decision on the act of drafting. Keep implementation authorized scope, acceptance evidence, parent ID+revision, and child Draft separated. The author cannot approve their own revision, and the new Draft does not retroactively alter the Frozen baseline or automatically authorize extra implementation. Lead and reviewer reconcile before including children in future approved scope.
-
-Workflow: resolve authorized scope → identify or claim the **correct scoped task** → audit implementation → execute bounded work and tests → persist trace links and real evidence → reconcile potential newer requirement revisions → read back → report deliverables, unresolved gaps, decisions and verification limitations. Do not merge/release without appropriate user policy/permission.
-
-When receiving delegated work, load the bounded rules named in the task packet and re-check the exact authorized revision/baseline before editing. Where available, use equivalent connected RMS/Sheet checks. If it reports `CONFLICT`, stop affected writes and return the conflict to the lead; a previous PASS or an inherited packet is not authorization to merge.
+When you receive delegated work, read the files its packet names and check the revisions again before editing. On a `CONFLICT`, stop writing and return it to the lead.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate plugins/plotune/references/gateway-tools.json from the monorepo's MCP gateway catalog.
 
-Reads <catalog>/{rms,stream,nexus}.json, <catalog>/mapping.json and the Nexus device manifest
+Reads <catalog>/{rms,stream,nexus,files}.json, <catalog>/mapping.json and the Nexus device manifest
 <catalog>/../nexus-v2/fixtures/session-tools.json, and computes the gateway tool names the way
 packages/contracts/mcp-catalog/catalog.ts does: a product tool keeps its name unless mapping.json
 renames it, tools listed under `exclude` are dropped, and Nexus device tools are included unless the
@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PRODUCTS = ("rms", "stream", "nexus")
+PRODUCTS = ("rms", "stream", "nexus", "files")
 PROJECTS_TOOL = "plotune_projects_list"
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "plugins/plotune/references/gateway-tools.json"
 

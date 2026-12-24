@@ -7,7 +7,7 @@ description: Use when analyzing automotive CAN, DBC, CAN FD assumptions, DBC sig
 
 Use this skill for offline bus artifact analysis. It does not open CAN sockets or send frames.
 
-Run script examples from the plugin package root, the directory containing `skills/`, `references/`, and `scripts/`. If script execution is restricted, do a manual best-effort review and state which script checks were not run.
+Script paths are relative to this plugin's folder; how to run them, or work without them: `../../references/automotive-domain/script-catalog.md`.
 
 ## Workflow
 

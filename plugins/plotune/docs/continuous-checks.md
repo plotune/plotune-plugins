@@ -36,7 +36,7 @@ These checks are our original review heuristics based on systems engineering pra
 - RD-01: An authorized writer may add a necessary previously absent child as `Draft rev 1`, with checked parent IDs, rationale/criteria, revision history and audit. No per-Draft owner gate for the writing action. Read-only access stays read-only.
 - RD-02: Follow a requirement hierarchy only while obligations need independent, observable and verifiable refinement. A leaf may already be atomic; no fixed maximum/minimum depth and no coding/test-step clutter.
 - RD-03: Creating Draft children does not modify an Approved parent, change current Frozen baseline items or implicitly authorize expanded implementation scope.
-- RD-04: Draft author and its independent reviewer/approver are distinct; project-approved delegated authority must be explicit and auditable for the exact revision. The lead/subagent relationship alone grants no approval.
+- RD-04: Approval follows the project's rule (on Plotune RMS `settings_get`) and an explicit decision of the user for the exact revision. Where the rule excludes the author, someone else approves. The lead/subagent relationship alone grants no approval.
 - RD-05: `Superseded` means a different successor obligation, while a normative edit of the same ID creates a new Draft revision. `Rejected` and `Retired` are controlled distinct dispositions.
 - RD-06: Parent DAG permits multi-parent genuine refinement, while non-hierarchical dependencies belong in typed links; no automatic Parent Approved ⇒ Child Approved, or Child PASS ⇒ Parent PASS.
 
@@ -48,4 +48,4 @@ These checks are our original review heuristics based on systems engineering pra
 - OR-01: Delegated packet preflight checks workspace identity, task ownership, scoped exact revision and optional frozen baseline membership; distinct tasks can share one session ID. It never provides runtime delegation or authorization on its own.
 - BX-01: Synthetic SQLite/CSV OBC record sets yield the same quality, coverage, graph impact and handoff preflight outputs; blank Google Sheets/SQLite/CSV column layouts match the current data contract.
 
-Re-run `python -m unittest discover -s tests -v` after package/schema changes. These are **structural integration tests**, not live Google Sheets/RMS/DOORS/Polarion/Jama connectivity, hosted subagent execution or an ISO 26262/Automotive SPICE conformity assessment.
+<!-- full-plugin-only -->For maintainers: the checks above are covered by `python -m unittest discover -s tests -v` in the source plugin `plotune-requirements`; the tests are not part of the `plotune` plugin.<!-- /full-plugin-only -->

@@ -10,7 +10,7 @@ A monorepo marketplace for Plotune plugins, packaged for Claude Code, Codex, Ope
 python tools/bump_version.py <plugin> <new-version> --note "what changed"
 ```
 
-That one command updates `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `package.json`, the version table in `README.md` and `CHANGELOG.md`. Do not edit versions by hand. Changes to a plugin's `CHANGELOG.md`, `README.md`, `tests/` and `evals/` alone do not need a bump. There is no CI/CD in this repo: merging to `main` with a higher version is the release for Claude Code, and nobody tags or publishes GitHub Releases automatically. Run the checks above by hand.
+That one command updates `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `package.json`, the version table in `README.md` and `CHANGELOG.md`. Do not edit versions by hand. Changes to a plugin's `CHANGELOG.md`, `README.md`, `tests/` and `evals/` alone do not need a bump. There is no CI/CD in this repo: merging to `main` with a higher version is the release for Claude Code, and nobody tags or publishes GitHub Releases automatically. Run the checks below by hand.
 
 ## Before you finish, run
 
@@ -40,7 +40,7 @@ claude plugin validate .
 | `plugins/<n>/.openai-plugin/plugin.json` | OpenAI plugin manifest (Agent Plugins schema, listing fields under `extensions.com.openai`); `tools/package_openai.py` copies it to the ZIP root and fills in `version` | yes (no `version` key) |
 | `plugins/<n>/index.js` | OpenCode adapter | **no**: generated from `tools/opencode-adapter.js` by `tools/sync_opencode.py` |
 | `.claude-plugin/`, `.agents/plugins/`, `.cursor-plugin/` `marketplace.json` | catalogs (Claude+Copilot / Codex / Cursor) | yes; Claude entries never carry `version` |
-| `plugins/plotune/{skills/<13 requirements skills>,scripts,schema,templates,migrations,docs,examples}` | copies of `plugins/plotune-requirements`, declared in `tools/bundles.json` | **no**: edit the source, then `python tools/sync_bundles.py` |
+| `plugins/plotune/{skills/<11 requirements skills>,scripts,schema,templates,migrations,docs,examples}` | copies of `plugins/plotune-requirements`, declared in `tools/bundles.json` | **no**: edit the source, then `python tools/sync_bundles.py` |
 | `directory/claude/plotune/` | the Claude directory edition of `plotune` (what the directory submission points at): only Markdown, JSON and PNG, no hooks, scripts or package files | **no**: `python tools/build_claude_directory.py` (also after every `plotune` change or version bump) |
 | `plugins/plotune/references/gateway-tools.json` | gateway tool names, generated from the monorepo catalog | **no**: `python tools/generate_gateway_tools.py <monorepo>/packages/contracts/mcp-catalog` |
 | `tools/` | repo tooling and its tests | yes, test-first |
@@ -48,6 +48,7 @@ claude plugin validate .
 ## Conventions
 
 - **`plotune` bundles `plotune-requirements`.** A change to a bundled path of the source plugin changes the `plotune` copy too: run `python tools/sync_bundles.py` and bump both plugins (`plotune-requirements` for the source change, `plotune` for the copy). `plotune`'s own skills (`plotune-orientation`, `stream-orientation`) use gateway tool names only; `tools/check_gateway_tools.py` enforces it. After a catalog change in the monorepo, regenerate `gateway-tools.json` and review the diff.
+- **`plotune-nexus` is edited here.** The copy in the monorepo (`products/nexus/plotune-nexus-plugin`) is not its source; do not carry changes from there without comparing.
 - **Directory edition text.** `directory/claude/plotune` ships no scripts, templates or migrations. Wrap any skill or doc text that needs them in `<!-- full-plugin-only -->` … `<!-- /full-plugin-only -->`; `tools/build_claude_directory.py` leaves it out and refuses other text that names those folders.
 - Plugin `name` equals its directory name, kebab-case. Display names ("Plotune Nexus") go in `displayName` / `interface.displayName`; changing `name` breaks installs.
 - A skill's frontmatter `name` equals its directory; `description` is at most 1024 characters and says *when to use it*.

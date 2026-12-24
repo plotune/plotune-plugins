@@ -107,8 +107,10 @@ class PortableRegression(unittest.TestCase):
         self.assertEqual(b['scope_checks'][0]['state'],'LIVE_MATCH')
         stale=handoff.inspect(self.packet('TASK-2',3,None),r,'synthetic-obc')
         self.assertFalse(stale['valid'])
-        hijack=handoff.inspect(self.packet('TASK-1',1,'BASE-1',session='OTHER'),r,'synthetic-obc')
-        self.assertFalse(hijack['valid'])
+        self.assertEqual(a['warnings'],[])
+        resumed=handoff.inspect(self.packet('TASK-1',1,'BASE-1',session='OTHER'),r,'synthetic-obc')
+        self.assertTrue(resumed['valid'],resumed)
+        self.assertEqual(len(resumed['warnings']),1)
         wrong_workspace=handoff.inspect({**self.packet(), 'workspace_id':'another-company'},r,'synthetic-obc')
         self.assertFalse(wrong_workspace['valid'])
 
@@ -174,6 +176,9 @@ class PortableRegression(unittest.TestCase):
         schema_packet=json.loads((ROOT/'schema/delegation-packet.schema.json').read_text())
         self.assertIn('task_id',schema_packet['required'])
         self.assertIn('permissions',schema_packet['required'])
+        for key in ('role_file','model','resource_access'):
+            self.assertIn(key,schema_packet['properties'])
+            self.assertNotIn(key,schema_packet['required'])
 
     def test_additive_legacy_upgrade_preserves_history(self):
         legacy=self.home/'legacy.db'

@@ -1,11 +1,11 @@
 ---
 name: change-impact
-description: Analyze, record and track controlled change requests across existing requirement revisions, Actors, Use Cases, tests, verification evidence, design artifacts and baselines; recommend impacts without unauthorized approvals or rewrites.
+description: Use when an existing requirement, or something that depends on it, is to change. Finds the affected requirements, Actors, Use Cases, tests, evidence and baselines, and prepares a change proposal for the user to decide.
 ---
 
 # Controlled changes and impact analysis
 
-A request to “change this requirement” first means understand the current authoritative record and its effect. Work against the user's chosen canonical store and Guide; preserve existing decision rights, immutable evidence and Frozen baselines. A user can request read-only analysis, draft a change request or authorize a precise edit independently.
+A request to "change this requirement" first means understanding the current record and what depends on it. Work in the user's store and Guide. The user may ask for a read-only analysis, a draft change request or a precise edit. The rules on approval, evidence and frozen baselines are in `requirements-governance`.
 
 ## Impact discovery
 
@@ -16,13 +16,15 @@ A request to “change this requirement” first means understand the current au
 
 ## Durable records
 
+Plotune RMS has no change request or finding record; `docs/rms-mapping.md` says where they go instead. There, start the analysis with the tool `requirements_impact`. In a store with these tables:
+
 - `change_requests` records who asked, why, current status, proposed alteration, summarized verification/safety impacts, owner, evidence and explicit decision. Typical lifecycle: Proposed → Under Analysis → Awaiting Decision → Approved or Rejected; when Approved, Implementing → Verification Pending → Closed. Cancellation can happen with reason. Mapping to customer's own lifecycle is valid.
 - `change_impacts` records one impacted target per row with exact revision when a requirement is involved, impact kind, specific reason, evidence, disposition, owner. Do not flatten many impacts into a comma-separated string or reinterpret non-hierarchical links as parents.
 - `review_findings` can link to a `change_request` via exact ID; `traceability` can connect change records to other supported artifacts. Audit substantive state/decision edits with actual actors and timestamps.
-- Approval means the **appropriate delegated owner actually authorized a specific decision**; it is not inferred from a task completion, agent suggestion, status label alone or the word “continue.” Safety, budget, scope and release authorities remain distinct when the project's policy assigns them.
+- A change is approved by a specific decision of the user or of whoever the project names. Safety, budget, scope and release decisions stay separate when the project's policy separates them.
 
 ## Apply and reconcile
 
-Only after explicit authorized scope: update the correct requirement revision, append immutable prior revision and audit, modify necessary typed links/tests, and read back. Freeze a successor baseline only with separate explicit baseline authorization. If a delivery agent works on an earlier frozen snapshot while newer Drafts exist, leave the ongoing approved work untouched unless the impact analysis proves a blocking interface/safety conflict; propagate scoped changes through `work-orchestration` with real tools.
+Once the user has authorised the change, update the requirement revision, adjust the affected links and tests, and read back. Ask separately before freezing a successor baseline. Work running on an earlier frozen snapshot continues, unless the analysis shows a blocking interface or safety conflict; pass scoped changes on through `work-orchestration`.
 
 Do not close a change merely because the requirement text was edited. Identify required work and re-verification, retain `Verification Pending` until real evidence is accepted; `Closed` requires documented disposition for all material impacts and required owner sign-offs. Without writable authority, return a proposed change record (not “saved”).

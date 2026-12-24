@@ -4,12 +4,10 @@
       "source": "plugins/plotune-requirements",
       "target": "plugins/plotune",
       "paths": [
-        "skills/agent-execution",
         "skills/automotive-profiles",
         "skills/change-impact",
         "skills/existing-requirements-review",
         "skills/idea-to-requirements",
-        "skills/lead-task-tracking",
         "skills/requirement-decomposition",
         "skills/requirements-cycle",
         "skills/requirements-governance",

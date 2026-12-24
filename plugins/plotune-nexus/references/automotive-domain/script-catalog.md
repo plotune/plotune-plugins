@@ -6,7 +6,7 @@ Run scripts from the plugin package root:
 python3 scripts/automotive/<script>.py ...
 ```
 
-Do not depend on parent-relative paths from individual skill folders. In copied or marketplace-installed packages, first locate the plugin package root that contains `.codex-plugin/plugin.json`, `skills/`, `references/`, and `scripts/`.
+The working directory is usually the user's project, so change to this plugin's folder first or give the script's full path, and pass the user's files as absolute paths. Do not depend on parent-relative paths from individual skill folders. In copied or marketplace-installed packages, first locate the plugin package root that contains `.codex-plugin/plugin.json`, `skills/`, `references/`, and `scripts/`.
 
 All scripts are Python stdlib only, read local files, print to stdout by default, and write only when `--output` is provided. Prefer `--format json` for agent workflows and summarize the parsed JSON instead of guessing from raw text.
 
@@ -48,6 +48,11 @@ Common JSON fields:
 | `a2l_lab_check.py` | A2L/LAB inventory, units, addresses, IF_DATA/XCP hints | `--a2l`, optional `--lab` | calibration |
 | `xcp_daq_plan.py` | Draft XCP DAQ measurement lists | `--a2l`, optional `--lab` | calibration, Nexus XCP |
 | `calibration_diff.py` | Compare calibration snapshots | `--base`, `--candidate` | calibration |
+| `inspect_a2l.py` | Look up A2L symbols and the functions that use them | `--a2l`, `--symbol` | signal backtrace |
+| `resolve_hex.py` | Read bytes at an address of an Intel HEX file | `--hex`, `--address` | signal backtrace |
+| `inspect_ehb.py` | Search EHB documentation archives | `--ehb`, `--symbol` or `--list-entries` | EHB reader |
+| `signal_backtrace.py` | Trace a signal back through A2L, HEX and EHB | `--signal`, `--a2l`, `--hex`, `--ehb`, `--max-depth` | signal backtrace |
+| `signal_trace_report.py` | Turn trace JSON into Markdown and CSV | `--input` | signal trace report |
 | `autosar_manifest_inspect.py` | Quick ARXML and manifest sanity checks | `--arxml`, optional `--manifest` | AUTOSAR |
 | `autosar_architecture_report.py` | Component, port, runnable, event, service inventory | `--arxml`, optional `--manifest` | AUTOSAR |
 
@@ -58,6 +63,8 @@ Common JSON fields:
 - `calibration_diff.py`: `summary`, `changes`
 - `autosar_manifest_inspect.py`: `summary`, `issues`, `inventory`
 - `autosar_architecture_report.py`: `summary`, `issues`, `inventory`
+
+`dbc_tools.py` and `safe_paths.py` are shared modules and are not run directly.
 
 ## Workproducts
 

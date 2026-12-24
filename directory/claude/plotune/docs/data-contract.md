@@ -1,21 +1,21 @@
 # Plotune Requirements — Portable Data Contract v1.1.0
 
-This contract is backend-independent. It is **not** a database dump or copy of any maintained customer workspace. The normative inventory is `schema/data-model.json` and the manifest format is `schema/workspace.schema.json`. Each packaged CSV is a blank, header-only implementation. SQLite schema and blank Google Sheets workbook implement the same entity/column names.
+This contract is backend-independent. It is **not** a database dump or copy of any maintained customer workspace. The normative inventory is `schema/data-model.json` and the manifest format is `schema/workspace.schema.json`. 
 
 ## Identity and provenance
 
 - All IDs are durable strings assigned in the *user's* workspace; never reuse or infer IDs from another workspace. Record timestamps in UTC using actual known time. `model`, `actor`, `source_url`, and `evidence_url` may be blank when unknown, never invented.
 - A `requirements` row represents the current revision. `requirement_revisions` stores the exact historical normative text and acceptance snapshots, at minimum for every revision authored after adopting this schema. An importer must label unavailable legacy history as unavailable, not reconstruct it from guesses.
 - `parent_requirement_ids` is a comma-separated list of zero or more existing requirement IDs. The hierarchy must be a DAG (no missing parent, self-parent, or indirect cycle). `hierarchy_level` is a **derived depth** (`0` for root, max(parent depths)+1 otherwise); do not confuse it with verification maturity. Parent links only express actual normative refinement; dependencies and associations belong to `traceability`.
-- `traceability`: `from_type`, `from_id`, `relation`, `to_type`, `to_id`, `notes`. Types name a record table or an explicitly marked `external` artifact with verifiable URI. Typical links: Actor → Use Case (`Participates In`), Use Case → Requirement (`Motivates`), Need → Requirement (`Derives Into`), Requirement → Test Case (`Verified By`), Requirement → Requirement (`Depends On`). Typed links do not automatically establish hierarchy.
+- `traceability`: `from_type`, `from_id`, `relation`, `to_type`, `to_id`, `notes`. Types name a record table or an explicitly marked `external` artifact with verifiable URI. On Plotune RMS the relation types are different: use `docs/rms-mapping.md`. Typical links in a local store: Actor → Use Case (`Participates In`), Use Case → Requirement (`Motivates`), Need → Requirement (`Derives Into`), Requirement → Test Case (`Verified By`), Requirement → Requirement (`Depends On`). Typed links do not automatically establish hierarchy.
 - `applicability` adds cross-product application without duplicating normative requirements.
 
 ## Lifecycles, baselines and evidence
 
 - Requirement lifecycle: `Draft`, `In Review`, `Approved`, `Rejected`, `Superseded`, `Retired`; add/migrate workspace-specific values explicitly. Baseline status: `Draft`, `Frozen`, `Superseded`. Verification result: `PASS`, `FAIL`, `NOT VERIFIED`, `BLOCKED`. Task statuses are independent.
-- Approvals require actual delegated owner action. Each `baseline_items` row preserves the requirement ID, exact revision, normative text and criteria. Frozen snapshots cannot be edited; changed requirements belong in a successor baseline.
+- Approvals follow the project's rule and an explicit decision (`requirements-governance`). Each `baseline_items` row preserves the requirement ID, exact revision, normative text and criteria. Frozen snapshots cannot be edited; changed requirements belong in a successor baseline.
 - `verification` and `verification_runs` retain verifiable results; `test_cases` are definitions and `test_executions` are real observations. A linked PR, model output, code review or baseline alone is not PASS; complete applicable acceptance and actual cited evidence are required. Historical evidence retains its provenance and scope limits; do not silently degrade substantiated results during migration.
-- `maturity_level` / `maturity_name` have **no built-in universal scale**. Use documented definitions supplied in the user's own workspace, or leave them open. Do not confuse discovery Level 1/2, hierarchy depth, requirement revision and maturity stage.
+- `maturity_level` / `maturity_name` have no built-in scale in a local store: use the workspace's own definitions or leave them open. Plotune RMS uses L1 to L6 and requires them. Do not confuse discovery Level 1/2, hierarchy depth, requirement revision and maturity stage.
 - Audit events retain timestamp, record ID, field, old/new value, actor/model when known and reason. For requirements, record revision changes atomically with changes to current text and `requirement_revisions`.
 - `Tasks` rows identify independently trackable goals, **not unique conversations**: one session may have multiple active task IDs. The responsible lead integrates results and owns canonical task updates; optional delegated sub-work has distinct IDs/links when supported. Use verified task ID + product/goal/owner to resume, not session ID alone. These rows do not create background workers.
 
@@ -45,6 +45,6 @@ Computed dashboards such as verification summaries, readiness or maturity aggreg
 
 ## Implementations
 
-- **Plotune RMS**: Resolve actual authenticated project and available API; map fields to native schema, do not invent an endpoint.
+- **Plotune RMS**: `docs/rms-mapping.md` maps this contract to RMS records and tools, and lists what RMS does not store.
 
 Schema evolution: bump `schema_version` and provide explicit migration for breaking changes; no silent truncation of columns, status names, historical snapshots or sources. Export destination = secondary copy, not a new co-authoritative writer.

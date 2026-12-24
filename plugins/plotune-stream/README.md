@@ -15,4 +15,4 @@ Or see the [marketplace README](../../README.md) for Claude Code, Copilot CLI an
 - Using the Plotune gateway (`mcp.plotune.net`)? The [`plotune`](../plotune) plugin replaces this one for gateway users: one sign-in for RMS, Stream and Nexus, with a `stream-orientation` skill written for the gateway's tool names and project handling. This plugin keeps connecting to `stream.plotune.net` directly.
 
 - MCP tool calls are not charged credits; they are rate limited per workspace (a refused call answers 429 with `Retry-After`).
-- The skill is read-first: writes (webhooks, catalog, dashboards, project settings) are confirmed with you before they run.
+- The skill is read-first: writes (webhooks, catalog, dashboards) are confirmed with you before they run.

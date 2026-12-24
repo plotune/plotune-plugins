@@ -34,7 +34,7 @@ Read-only by default. Before calling any tool that creates, updates, deletes or 
 
 - Webhooks: `webhooks_create`, `webhooks_update`, `webhooks_delete`, and `webhook_test` (which sends a **real request** to the receiver).
 - Catalog and project documentation: `event_definition_*`, `property_definition_update`, `action_*`, `path_cleaning_rules_update`. These change the data's meaning for the whole team; propose the change first.
-- Dashboards, tiles, insights, `project_create` and `project_settings_update`.
+- Dashboards, tiles and insights.
 - `roles_list`, `role_get` and `approval_policies_list` explain who may change what.
 
 Submitting or cancelling your own analysis jobs is the only write that needs no extra confirmation.

@@ -13,3 +13,5 @@
 ## 0.1.5 — Claude directory listing icon moves to .claude-plugin/icon.png (the directory reads it there); the directory edition no longer ships assets/. Removed the AI pool from the bundled requirements-cycle skill (roles/pool.md, scripts/pool.py), from plotune-requirements 0.10.4. The directory edition leaves out the local-workspace steps that need scripts, templates or migrations (marked full-plugin-only), and its build refuses text that names those folders.
 
 ## 0.1.6 — requirements-cycle follows plotune-requirements 0.11.0: roles on other runtimes, file handoff format, confirmed progress, declared parameters and measurement rules.
+
+## 0.2.0 — Covers the Files product (project files, test evidence) and the current gateway tools. Requirements skills updated from plotune-requirements 0.12.0: Plotune RMS mapping, approval by the project's setting, 11 skills instead of 13. stream-orientation waits for analysis jobs with wait_s.

@@ -14,13 +14,13 @@ This skill holds only the roles, the lines between them and the loop rules. The 
 - **Applies:** a feature-level or system-level goal, on a new system or on an existing one ("we are building X", "add support for Y to the existing system").
 - **Does not apply:** a narrow single-role request ("verify requirement X", "write this requirement", "fix this bug"). Hand it directly to the one role, or do that role's work inline, and do not start the loop. Spawn a role only when its output changes the next decision; never use an agent for something one read call answers.
 - **Optional:** the loop is a tool, not an obligation. If the Orchestrator judges that the goal does not need it, it says so in one line and works with the normal skills instead.
-- **Capability:** check what the host really offers for subagents. If it offers none, run the roles as separate sequential passes; the rules below still hold. A pass cannot approve what the same pass authored, so such approvals go to the user. Never claim a role ran in the background.
+- **Capability:** check what the host really offers for subagents. If it offers none, run the roles as separate sequential passes; the rules below still hold. Approvals of what the same pass authored go to the user.
 
 ## Phase 0: before the loop
 
 1. **Read first** (`workspace-management`). For an existing system read its products, baselines, requirements, Actors, Use Cases, open findings, test and verification state, and the code. Never ask the user what the workspace already says.
 2. **Ask only the delta** (`idea-to-requirements` for new ground), batched. Numeric limits and similar commitments are the user's decisions; never invent them. No loop and no records beyond what the user already authorised.
-3. **Move on only on the user's go-ahead** ("let's start" or equivalent). Then say once that Orchestrator mode is active and record the goal, the **scope** (the products and baselines the goal covers, written explicitly), the baseline to build against and the approval authority the user delegated (`lead-task-tracking` for where and how, so the loop can resume). Mode ends when the goal closes or the user stops it. The go-ahead opens Phase 1; it does not yet start any role.
+3. **Move on only on the user's go-ahead** ("let's start" or equivalent). Then say once that Orchestrator mode is active and record the goal, the **scope** (the products and baselines the goal covers, written explicitly), the baseline to build against and the approval authority the user delegated (`work-orchestration` for where and how, so the loop can resume). Mode ends when the goal closes or the user stops it. The go-ahead opens Phase 1; it does not yet start any role.
 
 ## Phase 1: team plan, approved before anything is spawned
 
@@ -40,7 +40,7 @@ There are no fixed rules for models, effort or resources: the user does not have
 
 ## The Orchestrator
 
-It owns no V step and authors no requirement text, code or test result, but it is more than a relay: it organises the work, deciding who is staffed when, in what order and on which resources (Phase 1), and it re-plans when results change that. It keeps the loop state, applies the lifecycle transitions that fall within the delegation (`requirements-governance`; the author of a revision never approves it), builds delegation packets (`work-orchestration`), judges failure routing and cross-scope impact (`change-impact`), relays and batches questions to the user, and reports. **Freeze and release are the user's** unless the user delegates them explicitly.
+It owns no V step and authors no requirement text, code or test result, but it is more than a relay: it organises the work, deciding who is staffed when, in what order and on which resources (Phase 1), and it re-plans when results change that. It keeps the loop state, applies the lifecycle transitions that fall within the delegation (`requirements-governance`, which also says who may approve), builds delegation packets (`work-orchestration`), judges failure routing and cross-scope impact (`change-impact`), relays and batches questions to the user, and reports. **Freeze and release are the user's** unless the user delegates them explicitly.
 
 ## Roles and V steps (nine-step reference)
 
@@ -58,7 +58,7 @@ It owns no V step and authors no requirement text, code or test result, but it i
 
 Role contracts: `roles/designer.md`, `roles/build.md`, `roles/verify.md`. Build decides itself whether to split its work, and always runs the **Independent reviewer** (defined in `roles/build.md`).
 
-Maturity levels come from the project's own process definition. This skill invents none.
+Maturity levels come from the project's own definition; on Plotune RMS read `maturity_levels` first.
 
 ## Who talks to whom
 
@@ -138,7 +138,7 @@ A role that cannot spawn helpers cannot run Build's Independent reviewer; the Or
 
 ## Delegation and existing systems
 
-A role's packet follows `work-orchestration` (and `schema/delegation-packet.schema.json` where useful) and adds the role's file from `roles/`, the names of the skills it should load and its approved model, permissions and resource access, because a subagent does not inherit this skill's text. A packet is a brief, not a permission.
+A role's packet follows `work-orchestration` (and `schema/delegation-packet.schema.json` where useful) and adds the role's file from `roles/` (`role_file`), the skills it should load, and its approved model (`model`), permissions and resource access (`resource_access`), because a subagent does not inherit this skill's text. A packet is a brief, not a permission.
 
 Keep packets small. A packet gives the goal, why it matters, the boundaries (what must not change), pointers to the sources that hold the truth (records, baseline, repository paths, earlier results) and the form of the result. It does not prescribe the method; a hint, if given, is labelled a suggestion. Point to sources instead of pasting them, so roles read current material themselves, and let roles read each other's outputs directly in the shared sources while the Orchestrator keeps the lines and the decisions instead of relaying every message. See `roles/packet-example.md`.
 
