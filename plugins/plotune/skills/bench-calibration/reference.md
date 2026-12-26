@@ -31,11 +31,11 @@ Paths are relative to the job file.
 | `check` | The held-out recordings. If it is missing, the script stops and proposes a random fifth to copy into the job. Pick whole recordings that look like real use, before you look at any result |
 | `step_s` | The step time of the ECU function. Faster signals are averaged over a step, slower ones interpolated. A larger step makes trials faster; use the real one for the final fit |
 | `signals` | Model name to channel name. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too |
-| `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. `max_error` is optional: one larger error on a held-out recording rejects the result |
+| `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. An output that is inside it less than half the time rejects the result. `max_error` is optional: one larger error on a held-out recording rejects the result |
 | `fit` | Names, or objects with tighter `min` and `max`, or with `start` (and `x`, `y`) when there is no DCM (the report then says that beating the start values proves little). A MAP's `start` is a list per x point, or one number. Give the axis points the ECU really has: the Calibration panel's import writes the values, not the axes |
 | `time` | The time channel of a CSV, in seconds. Default: the first column |
 | `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half |
-| `out` | Result folder. Default: `calibration` |
+| `out` | Result folder of its own, without recordings in it. Default: `calibration` |
 
 Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENTICAL, LINEAR or first-order RAT_FUNC conversion. A COMPU_METHOD that is missing from the A2L is refused. Of several MODULEs the first is read. Values are rounded to what the ECU can store before they are scored.
 
@@ -84,7 +84,7 @@ def step(u, x, cal, dt):
 | `report.md` | The report, after `check`. A new `fit` removes it and the DCM file |
 | `calibration.dcm` or `calibration-rejected.dcm` | The fitted values with their axes, after `check` |
 | `check/*.csv` | Inputs, measured, fitted and start-value curves of each held-out recording |
-| `result.json`, `looks.json` | All numbers; which versions were scored on each held-out recording |
+| `result.json`, `looks.json` | All numbers; which versions were scored on each held-out recording. A recording exported again, or another `out` folder, starts a new count |
 
 `check` ends with 0 when accepted, 1 when rejected, 2 on an error. The DCM file is tested with Plotune's Calibration panel, not with INCA or CANape.
 

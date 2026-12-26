@@ -143,7 +143,10 @@ class Characteristic:
             self.lower, self.upper = number(tokens[7]), number(tokens[8])
         except ValueError:
             self.lower = self.upper = np.nan
-        self.axis_points = [int(number(t[3])) for k, t, _ in children if k == "AXIS_DESCR" and len(t) > 3]  # at most
+        try:
+            self.axis_points = [int(number(t[3])) for k, t, _ in children if k == "AXIS_DESCR" and len(t) > 3]  # at most
+        except ValueError:
+            self.axis_points = []
         self.data_type = layouts.get(tokens[4])
         self.read_only = after(tokens, "READ_ONLY", 0) is not None
         unit = after(tokens, "PHYS_UNIT")
@@ -244,7 +247,7 @@ def read_dcm(path):
 
 
 def dcm_table(path, name, kind, sizes, x, y, values):
-    if len(sizes) != {"VALUE": 0, "MAP": 2}.get(kind, 1):
+    if len(sizes) not in {"VALUE": (0,), "MAP": (2,), "VAL_BLK": (1, 2)}.get(kind, (1,)):
         raise JobError(f"{path}: {name}: its header does not give its size")
     values, want = np.array(values, float), int(np.prod(sizes))
     if values.size != want:
@@ -256,7 +259,7 @@ def dcm_table(path, name, kind, sizes, x, y, values):
         if len(y) != sizes[1]:
             raise JobError(f"{path}: {name} has {len(y)} ST/Y rows, its header says {sizes[1]}")
         values = values.reshape(sizes[1], sizes[0]).T
-    return {"kind": kind, "values": values, "x": x, "y": y}
+    return {"kind": kind, "values": values, "x": x, "y": y, "matrix": kind == "VAL_BLK" and len(sizes) == 2}
 
 
 def write_dcm(path, items, epk, comments):
@@ -395,6 +398,8 @@ def load_recording(path, job):
         start = min(np.nanmin(data[c][0]) for c in timed)
         end = max(np.nanmax(data[c][0]) for c in timed)
         step = job["step_s"]
+        if (end - start) / step > 5e7:
+            raise JobError(f"its times run from {start:.10g} to {end:.10g} s; is there a stray time stamp?")
         grid = start + step * np.arange(int(np.floor((end - start) / step + 1e-6)) + 1)
         take = lambda s: on_grid(*data[s["channel"]], grid, step, s.get("hold", False), job.get("max_gap_s"))
         u = {k: take(s) for k, s in job["signals"].items()}
@@ -404,6 +409,10 @@ def load_recording(path, job):
     except Exception as exc:  # the readers of the packages have errors of their own
         raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
     good = np.all([np.isfinite(v) for v in u.values()], axis=0)
+    # A held input never shows a hole, so where nothing else was logged the recording is split as well.
+    logged = [u[k] for k, s in job["signals"].items() if not s.get("hold")] + [m[k] for k, s in job["compare"].items() if not s.get("hold")]
+    if logged:
+        good &= np.any([np.isfinite(v) for v in logged], axis=0)
     ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
     parts, i, name = [], 0, Path(path).name
     while i < len(grid):
@@ -419,12 +428,18 @@ def load_recording(path, job):
     if not parts:
         raise JobError(f"{path}: no stretch where all signals are present")
     kept = sum(int(np.all([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
+    notes = []
+    for c in sorted({s["channel"] for s in used if s.get("hold")}):
+        t, v = data[c]
+        last = t[np.isfinite(t) & np.isfinite(v)].max()
+        if grid[-1] - last > 0.1 * (grid[-1] - grid[0]):
+            notes.append(f"{name}: {c} has no value after {last:.10g} s and was held to the end; right only if it is logged on change")
     if kept > 0.98:
-        return parts, kept, None
+        return parts, kept, "; ".join(notes) or None
     named = [*((s["channel"], u[k]) for k, s in job["signals"].items()), *((s["channel"], m[k]) for k, s in job["compare"].items())]
     holes = sorted(((float(np.mean(np.isnan(v))), c) for c, v in named), reverse=True)[:3]
-    return parts, kept, (f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; no value of "
-                         + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0))
+    return parts, kept, "; ".join([*notes, f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; no value of "
+                         + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0)])
 
 
 # ───────────── the calibration values a model reads ─────────────
@@ -609,7 +624,7 @@ class Batch:
 
         `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording."""
         n = len(free)
-        h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1e3 * np.maximum(np.abs(p), 1e-3 * (upper - lower))))
+        h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
         h = np.where(p + h > upper, -h, h)
         cal = Cal(tables, free, np.vstack([p, p + np.diag(h)]))
         H, g, total, held = np.zeros((n, n)), np.zeros(n), 0.0, []
@@ -733,7 +748,7 @@ class Job:
                 raise JobError(f"{path}: compare.{name} needs a channel and a tolerance above 0")
             s.setdefault("unit", "")
         self.j = j
-        self.out = self.dir / j.get("out", "calibration")
+        self.out = (self.dir / j.get("out", "calibration")).resolve()
         self.model_path = self.dir / j["model"]
         self.a2l, self.epk = read_a2l(self.dir / j["a2l"])
         self.tables = read_dcm(self.dir / j["start"]) if j.get("start") else {}
@@ -767,6 +782,8 @@ class Job:
         table = self.tables.get(name)
         if table is None:
             raise JobError(f"{name}: not in the start DCM; export it from the Calibration panel, or give start (and x, y) in the job")
+        if table.get("matrix"):
+            raise JobError(f"{name}: a block of rows and columns cannot be fitted")
         if table["kind"] != c.kind:
             raise JobError(f"{name}: {c.kind} in the A2L, {table['kind']} in the start DCM")
         for axis, need in (("x", c.kind in ("CURVE", "MAP")), ("y", c.kind == "MAP")):
@@ -779,7 +796,7 @@ class Job:
         if not lower < upper:
             raise JobError(f"{name}: min and max leave no room inside the A2L limits {c.lower:g} to {c.upper:g}")
         if np.any(table["values"] < lower) or np.any(table["values"] > upper):
-            self.notes.append(f"{name}: the start value is outside {lower:g} to {upper:g}; the fit starts at the limit")
+            self.notes.append(f"{name}: the start value is outside {lower:g} to {upper:g}; where it is fitted, the fit starts at the limit")
         self.limits[name] = (lower, upper)
 
     def _files(self, patterns):
@@ -806,6 +823,8 @@ class Job:
         names = [Path(f).name for f in self.fit_files + self.check_files]
         if len(set(names)) != len(names):
             raise JobError("two recordings have the same file name")
+        if self.out in self.dir.parents or self.out == self.dir or any(self.out in Path(f).resolve().parents for f in self.fit_files + self.check_files):
+            raise JobError("out needs a folder of its own, without recordings in it")
         self.hash, owner = {}, {}
         for f in self.fit_files + self.check_files:
             self.hash[f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
@@ -850,7 +869,11 @@ class Job:
 
     def clear(self):
         """Removes the results of an earlier check, so that they are never taken for the current ones."""
-        for old in ("calibration.dcm", "calibration-rejected.dcm", "report.md", "result.json"):
+        try:
+            curves = json.loads((self.out / "result.json").read_text(encoding="utf-8"))["curves"]
+        except (OSError, ValueError, KeyError):
+            curves = []
+        for old in ("calibration.dcm", "calibration-rejected.dcm", "report.md", *(f"check/{Path(c).name}" for c in curves), "result.json"):
             (self.out / old).unlink(missing_ok=True)
 
 
@@ -921,12 +944,18 @@ def _fit_part(args):
         p, ended = fit(batch, job.tables, free, start, lower, upper, log)
         for (name, index), v in zip(free, p):
             values[name][index] = v
-        # A table over something the model computes may be reached at other places than with the start values.
-        now, _ = free_cells(job, batch, job.with_values(values))
-        gained = [cell for cell in now if cell not in set(free)]
-        if not gained or attempt == 2:
+        # A table over something the model computes may now be reached at other places than with the start values.
+        now = free_cells(job, batch, job.with_values(values))[0]
+        gained = [cell for cell in now if cell not in free]
+        lost = [cell for cell in free if cell not in now]
+        for name, index in lost:
+            values[name][index] = job.tables[name]["values"][index]
+            kept.setdefault(name, []).append(list(index))
+        stays = np.array([cell not in lost for cell in free])
+        free, p, lower, upper = [c for c, s in zip(free, stays) if s], p[stays], lower[stays], upper[stays]
+        if attempt == 2 or not (gained or lost):
             break
-        kept = {n: [c for c in cells if (n, tuple(c)) not in set(gained)] for n, cells in kept.items()}
+        kept = {n: [c for c in cells if (n, tuple(c)) not in gained] for n, cells in kept.items()}
         more, more_lower, more_upper = job.start_vector(gained)
         free, start = free + gained, np.concatenate([p, more])
         lower, upper = np.concatenate([lower, more_lower]), np.concatenate([upper, more_upper])
@@ -942,7 +971,7 @@ def _fit_part(args):
         return {"values": values, "predicted": rest.predict(Cal(tables)), "free": free}
     predicted = batch.predict(Cal(tables))
     sigma = standard_errors(batch, job.tables, free, p, lower, upper)
-    return {"values": values, "kept": kept, "free": free, "sigma": sigma, "ended": ended, "predicted": predicted}
+    return {"values": values, "unstable": bool(gained or lost), "kept": kept, "free": free, "sigma": sigma, "ended": ended, "predicted": predicted}
 
 
 # ───────────── scores ─────────────
@@ -1018,6 +1047,8 @@ def command_fit(args):
     if not whole["ended"]:
         job.notes.append(f"The search stopped after {MAX_ITERATIONS} steps while the error was still falling. "
                          "Start closer, or fix values that trade off against each other.")
+    if whole["unstable"]:
+        job.notes.append("Which table cells have enough data kept changing with the fitted values. Better start values help.")
     job.notes += _worker["notes"]
     for note in job.notes:
         print(f"note: {note}")
@@ -1054,7 +1085,7 @@ def command_fit(args):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
                 flags[index] = "unsettled"
-            if min(v[index] - ends[0], ends[1] - v[index]) <= 1e-9 * (upper - lower):
+            if any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
                 flags[index] = "at limit"
         result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
     job.out.mkdir(parents=True, exist_ok=True)
@@ -1131,6 +1162,8 @@ def command_check(args):
         now_o = result["check"][o]
         if now_o["no_number"]:
             failed.append(f"the model gives no number for {o} in {now_o['no_number']} samples, first in {now_o['worst_in']} at {now_o['worst_at_s']:.10g} s")
+        elif now_o["inside"] < 0.5:
+            failed.append(f"{o} is inside its tolerance of {s['tolerance']:g} {s['unit']} only {100 * now_o['inside']:.0f}% of the time")
         if "max_error" in s and result["check"][o]["worst"] > s["max_error"]:
             failed.append(f"{o} is off by {result['check'][o]['worst']:.3g} {s['unit']} at worst, the limit is {s['max_error']:g}")
     result["failed"] = failed
@@ -1142,14 +1175,15 @@ def command_check(args):
     write_dcm(job.out / name, items, job.epk, comments)
     folder = job.out / "check"
     folder.mkdir(exist_ok=True)
-    for old in folder.glob("*.csv"):
-        old.unlink()
+    result["curves"] = []
     for p in parts:
         columns = {"time": p["t"], **p["u"]}
         for o in compare:
             columns.update({f"{o}.measured": p["m"][o], f"{o}.fitted": now[p["name"]][o], f"{o}.start_values": before[p["name"]][o]})
         part = p["name"][len(p["file"]):].replace("#", "-part")
-        np.savetxt(folder / f"{Path(p['file']).stem}{part}.csv", np.stack(list(columns.values()), 1), delimiter=",",
+        curve = (p["file"][:-4] if p["file"].lower().endswith(".csv") else p["file"]) + part + ".csv"
+        result["curves"].append(curve)
+        np.savetxt(folder / curve, np.stack(list(columns.values()), 1), delimiter=",",
                    header=",".join(columns), comments="", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
     (job.out / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     (job.out / "report.md").write_text(report(job, result, name), encoding="utf-8")
@@ -1191,11 +1225,14 @@ def report(job, r, dcm):
     for o, s in compare.items():
         for values, which, key in (("start", "held out", "check_today"), ("**fitted**", "**held out**", "check"), ("fitted", "cross-validated", "cross"), ("fitted", "used in the fit", "fit")):
             e = r[key][o]
+            if e["no_number"]:
+                lines.append(row(o, values, which, f"no number for {e['no_number']} samples", *[""] * 4))
+                continue
             lines.append(row(o, values, which, f"{e['mse']:.4g}", f"{np.sqrt(e['mse']):.4g} {s['unit']}", f"{e['bias']:+.3g}", f"{e['worst']:.4g}", f"{100 * e['inside']:.0f}% in ±{s['tolerance']:g}"))
     lines += ["", f"The held-out recordings have been scored for {r['looks']} version(s) of this work." + (" Each further look makes this number more optimistic; only new recordings bring back a fresh one." if r["looks"] > 1 else ""),
               "", "## Held-out recordings", "", row("Recording", "Length", *[f"{o} RMSE / worst (at)" for o in compare], "Outside the fitted range"), row(*["---"] * (len(compare) + 3))]
     for p in r["recordings"]:
-        cells = [f"{np.sqrt(p['scores'][o]['mse']):.3g} / {p['scores'][o]['worst']:.3g} ({p['scores'][o]['worst_at_s']:.10g} s)" for o in compare]
+        cells = ["no number" if p["scores"][o]["no_number"] else f"{np.sqrt(p['scores'][o]['mse']):.3g} / {p['scores'][o]['worst']:.3g} ({p['scores'][o]['worst_at_s']:.10g} s)" for o in compare]
         lines.append(row(p["name"], f"{p['seconds'] / 60:.0f} min", *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []

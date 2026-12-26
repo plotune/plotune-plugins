@@ -130,6 +130,10 @@ class CalfitTest(unittest.TestCase):
                 with self.assertRaisesRegex(calfit.JobError, message):
                     calfit.read_dcm(self.dir / "a.dcm")
 
+    def test_a_matrix_block_can_be_read(self):
+        (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nFESTWERTEBLOCK B 3 @ 2\nWERT 1 2 3\nWERT 4 5 6\nEND\n", encoding="utf-8")
+        self.assertEqual(calfit.read_dcm(self.dir / "a.dcm")["B"]["values"].size, 6)
+
     def test_a2l_oddities_that_do_not_matter_are_passed_over(self):
         text = A2L.replace('"Ohm" COEFFS 0 1000 0 0 0 1', '"Ohm"').replace("CM_LIN 0.2 60.3", "CM_LIN 0x0 0x3C/* max */").replace("RL_F 0 CM_ID 1 1000000", "RL_F 0 CM_GONE 1 1000000")
         second = text[text.index("/begin MODULE"):text.index("/end PROJECT")].replace("0x3C", "7")
@@ -157,22 +161,41 @@ class CalfitTest(unittest.TestCase):
         self.assertIn("proves little", report)  # the start values are made up in the job
         self.assertTrue((out / "check/r4.csv").exists())
 
-    def test_values_of_very_different_size_are_fitted_together(self):
-        """A resistance of 0.05 and a heat capacity of 3000: the capacity did not move before the matrix was scaled."""
+    def heat_job(self, signal="i", hole=False, capacity=20000):
         for k in range(4):
             current = np.repeat(self.random.uniform(0, 100, 12), 100)
             t = [30.0]
             for i in current[:-1]:
                 t.append(t[-1] + (0.05 * i ** 2 - 5 * (t[-1] - 20)) / 3000)
-            self.csv(f"r{k}.csv", time=np.arange(1200.0), i=current, t=np.array(t) + self.random.normal(0, 0.05, 1200))
-        job = self.job(HEAT_MODEL, step_s=1.0, signals={"i": "i"}, check="r3.csv", compare={"t": {"channel": "t", "tolerance": 1}},
-                       fit=[{"name": "C_R", "start": 0.2}, {"name": "C_C", "start": 20000}])
-        code, text = self.run_tool("fit", job)
-        self.assertEqual(code, 0, text)
-        values = json.loads((self.dir / "calibration/fit.json").read_text(encoding="utf-8"))["values"]
+            keep = np.ones(1200, bool)
+            keep[500:900] = not hole
+            self.csv(f"r{k}.csv", time=np.arange(1200.0)[keep], i=current[keep], t=(np.array(t) + self.random.normal(0, 0.05, 1200))[keep])
+        return self.job(HEAT_MODEL, step_s=1.0, signals={"i": signal}, check="r3.csv", compare={"t": {"channel": "t", "tolerance": 1}},
+                        fit=[{"name": "C_R", "start": 0.2}, {"name": "C_C", "start": capacity}])
+
+    def assert_heat_values(self):
+        values = self.result()["values"]
         self.assertAlmostEqual(values["C_R"]["value"][0], 0.05, delta=0.001)
         self.assertAlmostEqual(values["C_C"]["value"][0], 3000, delta=60)
         self.assertEqual(values["C_C"]["flag"], [""])
+
+    def test_values_of_very_different_size_are_fitted_together(self):
+        """A resistance of 0.05 and a heat capacity of 3000: the capacity did not move before the matrix was scaled."""
+        code, text = self.run_tool("fit", self.heat_job())
+        self.assertEqual(code, 0, text)
+        self.assert_heat_values()
+
+    def test_absurdly_wide_limits_do_not_matter(self):
+        text = (self.dir / "ecu.a2l").read_text(encoding="utf-8")
+        for limits in ("0 1e12", "0 3.4e38"):
+            with self.subTest(limits=limits):
+                (self.dir / "ecu.a2l").write_text(text.replace("CM_ID 1 1000000", f"CM_ID {limits}"), encoding="utf-8")
+                self.run_tool("fit", self.heat_job())
+                self.assert_heat_values()
+
+    def test_a_hole_splits_the_recording_also_when_the_input_is_held(self):
+        self.run_tool("fit", self.heat_job(signal={"channel": "i", "hold": True}, hole=True))
+        self.assert_heat_values()
 
     def test_two_values_that_only_act_as_a_sum_are_not_settled(self):
         self.map_job()
@@ -253,6 +276,36 @@ class CalfitTest(unittest.TestCase):
         code, text = self.run_tool("fit", job)
         self.assertEqual(code, 0, text)
         np.testing.assert_allclose(self.result()["values"]["C_CURVE"]["value"], [0, 20, 40, 60], atol=0.1)
+
+    def test_a_cell_the_fitted_model_leaves_is_kept(self):
+        """The start values make the computed temperature reach cells that it does not reach in truth."""
+        model = 'def predict(u, cal):\n    return {"t": 5 * cal["C_C"] * u["x"], "z": cal.curve("C_CURVE", 5 * cal["C_C"] * u["x"])}\n'
+        for k in range(5):
+            x = self.random.uniform(0, 2, 400)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, t=9 * x, z=2 * 9 * x)
+        self.run_tool("fit", self.job(model, step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                      compare={"t": {"channel": "t", "tolerance": 0.01}, "z": {"channel": "z", "tolerance": 1}},
+                      fit=[{"name": "C_C", "start": 3}, {"name": "C_CURVE", "x": X, "start": 3}]))
+        curve = self.result()["values"]["C_CURVE"]
+        np.testing.assert_allclose(curve["value"], [0, 20, 40, 3], atol=0.1)
+        self.assertEqual(curve["flag"][3], "kept")
+
+    def test_values_mostly_outside_the_tolerance_are_rejected(self):
+        job = self.line_job({"name": "C_C", "start": 50}, offset=30)
+        self.run_tool("fit", job)
+        code, text = self.run_tool("check", job)
+        self.assertEqual(code, 1)
+        self.assertIn("inside its tolerance of 1", text)
+
+    def test_results_never_touch_other_files(self):
+        self.assertIn("folder of its own", self.run_tool("fit", self.map_job(out="."))[1])
+        other = self.dir / "calibration/check/mine.csv"
+        other.parent.mkdir(parents=True)
+        other.write_text("mine", encoding="utf-8")
+        job = self.map_job()
+        for command in ("fit", "check", "fit"):
+            self.run_tool(command, job)
+        self.assertEqual([p.name for p in other.parent.iterdir()], ["mine.csv"])
 
     def test_a_kept_start_value_outside_the_a2l_limits_stops_the_fit(self):
         code, text = self.run_tool("fit", self.map_job(start=900))

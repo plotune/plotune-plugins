@@ -50,8 +50,8 @@ Do not guess 4 or 5 silently. State what you assumed.
 | not cross-checked | Only two or three recordings reached this cell | Record that operating point again |
 | at its limit | The fit wanted to go further | The limit is wrong, or the formula lacks an effect |
 
-- `calibration-rejected.dcm` means the values failed: no better than the start values, an error above `max_error`, or moments where the model gives no number. Say so first. Never rename it.
-- "Accepted" only means better than the start values and inside every `max_error`. Pass on the rest of that line too: the share inside the tolerance and any output that got worse.
+- `calibration-rejected.dcm` means the values failed: no better than the start values, outside the tolerance more than half the time, an error above `max_error`, or moments where the model gives no number. Say so first. Never rename it.
+- "Accepted" only means better than the start values, inside the tolerance at least half the time and inside every `max_error`. Pass on the rest of that line too: the share inside the tolerance and any output that got worse.
 - Give the mean **and** the worst error, with the recording and the time where it happened. A good mean can hide one bad moment.
 - Values say nothing about operating points outside the recorded ranges listed in the report.
 - `check/*.csv` has measured, fitted and start-value curves for each held-out recording. The user can open them in Plotune Bridge Web (https://bridge.plotune.net) or the desktop application.
