@@ -13,7 +13,7 @@ It runs on the user's machine and needs Python 3.9+ and `numpy`. PLTX recordings
 
 1. **The A2L file**, and the names of the characteristics to fit.
 2. **Today's values as a DCM file.** In Plotune's Calibration panel: More, **Export DCM…**. It gives the axis points and the values to beat. Without one, the job file can hold start values.
-3. **Recordings**: CSV, PLTX or MF4, at least three and better ten or more (with two or three to fit, ± can be much too small), from different days. Every operating point has to be in at least two of them, or its table cells keep their start values. Each one needs every input of the function and the measured quantity.
+3. **Recordings**: CSV, PLTX or MF4, at least three and better ten or more (where only two or three reach a table cell, its ± can be much too small), from different days. Every operating point has to be in at least two of them, or its table cells keep their start values. Each one needs every input of the function and the measured quantity.
 4. **The formula of the ECU function**: its documentation, a Simulink printout or the C code. If nobody has it, say that you are proposing a structure, and that the values only fit an ECU that computes the same thing.
 5. **How large an error is acceptable**, per output, and which error must never be exceeded.
 

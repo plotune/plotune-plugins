@@ -667,6 +667,31 @@ class CalfitTest(unittest.TestCase):
             self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 70, delta=0.3)
             self.assertLess(self.result()["fit"]["z"]["mse"], 1.1)
 
+    def test_a_limit_curve_that_acts_only_at_one_end(self):
+        def make(k):
+            x = self.random.uniform(0, 30, 2000)
+            n = self.random.uniform(0, 250, 2000)
+            return dict(time=np.arange(2000.0), x=x, n=n, z=np.minimum(np.minimum(n, 140), np.interp(x, X, [300, 280, 220, 60])) + self.random.normal(0, 1, 2000))
+        v = self.limit_job('{"z": np.minimum(np.minimum(u["n"], 140), cal.curve("C_CURVE", u["x"]))}', make,
+                           [{"name": "C_CURVE", "x": X, "start": [300] * 4}], {"z": {"channel": "z", "tolerance": 5}})["C_CURVE"]
+        self.assertAlmostEqual(v["value"][3], 60, delta=2)
+        self.assertAlmostEqual(v["value"][2], 220, delta=6)
+        self.assertNotIn("not smooth", v["flag"])
+
+    def test_two_limits_do_not_take_over_from_each_other(self):
+        for high in (150, 300):
+            def make(k):
+                x, n = self.random.uniform(0, 30, 2000), self.random.uniform(0, 100, 2000)
+                y = np.minimum(np.minimum(np.interp(n, [0, 50, 100], [0, 100, 250]), 140), np.interp(x, X, [276, 252, 186, 108]))
+                return dict(time=np.arange(2000.0), x=x, n=n, z=y + self.random.normal(0, 1, 2000))
+            v = self.limit_job('{"z": np.minimum(np.minimum(np.interp(u["n"], [0, 50, 100], [0, 100, 250]), cal["C_LIMIT"]), cal.curve("C_CURVE", u["x"]))}', make,
+                               [{"name": "C_CURVE", "x": X, "start": [240] * 4}, {"name": "C_LIMIT", "start": high}], {"z": {"channel": "z", "tolerance": 6}})
+            self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 140, delta=1)
+            self.assertAlmostEqual(v["C_CURVE"]["value"][3], 108, delta=2)
+
+    def test_the_share_inside_is_100_only_when_all_are(self):
+        self.assertEqual([calfit.share_inside(a) for a in (1, 0.99999, 0.5)], ["100%", "99.9%", "50.0%"])
+
     def test_a_cell_behind_a_limit_is_only_bounded(self):
         def make(k):
             x = self.random.uniform(0, 30, 2000)
@@ -1013,6 +1038,12 @@ class CalfitTest(unittest.TestCase):
     def test_the_mean_with_unix_time(self):
         t = 1.8e9 + np.arange(5000) / 1000
         self.assertLess(np.abs(calfit.on_grid(t, np.full(5000, 1000.0), 1.8e9 + np.arange(400) / 100, 0.01, False, None) - 1000).max(), 1e-6)
+
+    def test_a_state_logged_just_before_a_pause_does_not_cross_it(self):
+        rows = [(k, k, "", 1) for k in range(60)] + [(59.5, "", 3, "")] + [(k, k, "", 1) for k in range(120, 200)] + [(160, "", 4, "")]
+        rows = sorted(rows + [(0, "", 1, "")], key=lambda a: a[0])
+        parts = self.recording("time,a,gear,m\n" + "\n".join(",".join(map(str, a)) for a in rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
+        self.assertEqual([p["t"][0] for p in parts], [0, 160])
 
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]

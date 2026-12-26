@@ -574,7 +574,7 @@ def load_recording(path, job):
         for k in (k for k, s in signals.items() if s.get("hold")):
             t, v = data[signals[k]["channel"]]
             t = np.append(t[np.isfinite(t) & np.isfinite(v)], np.inf)
-            following = t[np.searchsorted(t, holes[:, 0] + noise, "right").clip(max=len(t) - 1)]
+            following = t[np.searchsorted(t, holes[:, 1] - noise).clip(max=len(t) - 1)]  # a sample inside may be from before the pause
             values[k][inside_any(np.searchsorted(grid, holes[:, 0] + noise), np.searchsorted(grid, following - noise), len(grid))] = np.nan
     seen = [v for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items() if not signals[k].get("hold")]
     good = (np.any(np.isfinite(seen), axis=0) if seen else present) & np.all([np.isfinite(v) for v in u.values()], axis=0)
@@ -604,7 +604,7 @@ def load_recording(path, job):
         p["start"] = {k: v[0] for k, v in p["m"].items()}
         p["m"] = {k: np.where(sampled[k][at:at + len(v)], v, np.nan) for k, v in p["m"].items()}
     notes = [f"{name}: {remark}"] if remark else []
-    if 10 * step < apart < np.inf:
+    if 5 * step < apart < np.inf:
         notes.append(f"{name}: the samples are {apart:g} s apart, but step_s is {step:g}; is the time in seconds?")
     for c in sorted({s["channel"] for s in used if s.get("hold")}):
         t, v = data[c]
@@ -973,6 +973,12 @@ def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS)
     p, damping, small = start.copy(), 1e-2, 0
     best = float(batch.errors(Cal(tables, free, p[None]))[0])
     if not np.isfinite(best):
+        for name, predicted in batch.predict(Cal(tables, free, p[None])).items():
+            part = next(q for q in batch.parts if q["name"] == name)
+            for o, y in predicted.items():
+                lost = np.flatnonzero(~np.isfinite(y) & np.isfinite(part["m"][o]))
+                if len(lost):
+                    raise JobError(f"the model gives no finite result with the start values: no {o} in {part['file']} at {part['t'][lost[0]]:.10g} s")
         raise JobError("the model gives no finite result with the start values")
     for iteration in range(most):
         H, g, _ = batch.normal(tables, free, p, lower, upper)
@@ -1130,7 +1136,8 @@ class Job:
         if c is None:
             raise JobError(f"{name}: not in the A2L")
         if c.conversion.c is not None and not c.lower < c.upper and "min" in item and "max" in item:
-            c.lower, c.upper = item["min"], item["max"]  # the A2L gives no limits: the job's are the only ones
+            self.notes.append(f"{name}: its limits in the A2L are {c.lower:g} to {c.upper:g}, so the Calibration panel refuses the fitted value until the A2L has real ones")
+            c.lower, c.upper = item["min"], item["max"]  # the job's are the only ones
         why = c.why_not()
         if why:
             raise JobError(f"{name}: {why}")
@@ -1362,24 +1369,35 @@ def free_cells(job, batch, tables, fitted=()):
 _worker = {}
 
 
-def _load_worker(path):
-    job = Job(path)
+def _load_worker(job):
     _worker.update(job=job, model=load_model(job.model_path))
     _worker["parts"], _worker["notes"], _ = job.load(job.fit_files)
 
 
 def reach(job, batch, values, kept):
-    """The values with the kept cells of a table moved together, where that makes the error clearly smaller: a limit curve
-    that starts too high has no effect in any cell, although the recordings reach the real limit."""
+    """The values with kept cells of a table moved, where that makes the error clearly smaller: a limit curve that starts
+    too high has no effect in any cell, although the recordings reach the real limit. All of them together, or one end or
+    a single cell, because the limit may be reached only there."""
     out = {n: v.copy() for n, v in values.items()}
+    seen = coverage(batch, job.with_values(out))
     for name, cells in kept.items():
         cells = [tuple(c) for c in cells]
-        if not cells:
+        if not cells or name not in seen:
             continue
         now, (lower, upper) = np.array([out[name][c] for c in cells]), job.limits[name]
         far = 20 * max(np.abs(now).max(), 1e-3)
         shifts = np.linspace(max(lower - now.max(), -far), min(upper - now.min(), far), 17)
         tries = np.concatenate([now[None], np.clip(np.concatenate([now * 2.0 ** (np.arange(-12, 13)[:, None] / 4), now + shifts[:, None]]), lower, upper)])
+        looked_up = np.array([seen[name][0][np.ravel_multi_index(c, out[name].shape)] >= MIN_CELL_SAMPLES for c in cells])
+        groups = {}
+        for at in np.array(cells).T:
+            for k in np.unique(at[looked_up]):
+                for group in (at >= k, at <= k, *(looked_up & (np.arange(len(cells)) == c) for c in np.flatnonzero(at == k))):
+                    if not group[looked_up].all():
+                        groups[group.tobytes()] = group
+        wide = tries[1:]
+        for group in groups.values():
+            tries = np.concatenate([tries, np.where(group, wide[[*range(4, 25, 2), *range(25, 42, 2)]], now)])
         k = batch.clearly_better(Cal(job.with_values(out), [(name, c) for c in cells], tries), True)
         if k is not None:
             for c, v in zip(cells, tries[k]):
@@ -1427,7 +1445,7 @@ def solve(job, batch, begin, log):
         values[name][index] = v
     mark = lambda mask: {cell for cell, yes in zip(moving, mask) if yes}
     return {"free": free, "moving": moving, "p": p, "pull": pull, "lower": lower, "upper": upper, "values": values, "flat": flat, "no_effect": mark(idle),
-            "jumps": mark(jumpy), "ended": ended, "unstable": bool(gained or lost), "errors": batch.errors(Cal(job.with_values(values)), True)}
+            "jumps": mark(jumpy & ~flat), "ended": ended, "unstable": bool(gained or lost), "errors": batch.errors(Cal(job.with_values(values)), True)}
 
 
 def bounds(batch, tables, free, p, lower, upper, old):
@@ -1469,19 +1487,29 @@ def other_starts(job, batch, best, begin, log):
             trial = {n: v.copy() for n, v in begin.items()}
             for index in cells:
                 trial[name][index] = np.clip(factor * trial[name][index], *job.limits[name])
-            free, _, helpers = free_cells(job, batch, job.with_values(trial))
-            if not free or np.array_equal(trial[name], begin[name]):
+            if np.array_equal(trial[name], begin[name]):
                 continue
-            moving = free + helpers
-            _, lower, upper = job.start_vector(moving)
             batch.jumpy = frozenset()
             try:
-                p, _ = fit(batch, job.tables, moving, np.clip([trial[n][i] for n, i in moving], lower, upper), lower, upper, most=6)
-                if not clear(batch.errors(Cal(job.tables, moving, p[None]), True), best["errors"]):
+                short = trial
+                for _ in range(3):  # a few steps, then whether another limit curve is in the way
+                    free, kept, helpers = free_cells(job, batch, job.with_values(short))
+                    moving = free + helpers
+                    if moving:
+                        _, lower, upper = job.start_vector(moving)
+                        p, _ = fit(batch, job.with_values(short), moving, np.clip([short[n][i] for n, i in moving], lower, upper), lower, upper, most=6)
+                        short = {n: v.copy() for n, v in short.items()}
+                        for (n, i), v in zip(moving, p):
+                            short[n][i] = v
+                    moved = reach(job, batch, short, {n: [c for c in cells if (n, tuple(c)) not in moving] for n, cells in kept.items()})
+                    if all(np.array_equal(moved[n], short[n]) for n in moved):
+                        break
+                    short = moved
+                if not clear(batch.errors(Cal(job.with_values(short)), True), best["errors"]):
                     continue
                 if log:
                     log(f"  {name} starts at {factor:g} of its value: that fits better")
-                found = solve(job, batch, trial, log)
+                found = max((f for f in (solve(job, batch, trial, log), solve(job, batch, short, log)) if f), key=lambda f: -f["errors"].sum(), default=None)
             except JobError:  # no number with these start values
                 continue
             if found and clear(found["errors"], best["errors"]):
@@ -1596,8 +1624,8 @@ def command_fit(args):
     job.clear()
     digest = job.digest()
     tasks = [(set(), True)] + [(g, False) for g in groups]
-    with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(str(job.path),)) as pool:
-        _load_worker(str(job.path))
+    with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(job,)) as pool:
+        _load_worker(job)
         for note in _worker["notes"]:
             print(f"note: {note}", flush=True)
         whole, *parts = list(pool.map(_fit_part, tasks))
@@ -1612,7 +1640,8 @@ def command_fit(args):
             print(f"note: {note}")
     compare, all_parts = job.j["compare"], _worker["parts"]
     today = Batch(all_parts, _worker["model"], job.j).predict(Cal(job.tables))
-    if Job(job.path).digest() != digest:
+    job._recordings()  # reads them again
+    if job.digest() != digest:
         raise JobError("the job, the model, the A2L, the start DCM or a recording changed during the fit; run fit again")
     result = {"job": job.name, "digest": digest, "old_values": job.old_values, "fit_recordings": order, "quick": args.quick, "notes": job.notes,
               "check_recordings": [Path(f).name for f in job.check_files],
@@ -1675,6 +1704,11 @@ def flag_counts(result):
     return out
 
 
+def share_inside(share):
+    """Never 100% while a sample is outside."""
+    return "100%" if share == 1 else f"{min(100 * share, 99.9):.1f}%"
+
+
 def print_scores(title, scores, compare):
     print(title)
     for o, s in scores.items():
@@ -1683,7 +1717,7 @@ def print_scores(title, scores, compare):
             print(f"  {o:<20} NO RESULT for {s['no_number']} samples, first in {s['worst_in']} at {s['worst_at_s']:.10g} s")
             continue
         print(f"  {o:<20} mse {s['mse']:<10.4g} rmse {np.sqrt(s['mse']):<8.4g} worst {s['worst']:.4g} {unit} ({s['worst_in']} at {s['worst_at_s']:.10g} s)"
-              f"  inside {compare[o]['tolerance']:g} {unit}: {100 * s['inside']:.0f}%")
+              f"  inside {compare[o]['tolerance']:g} {unit}: {share_inside(s['inside'])}")
 
 
 def command_check(args):
@@ -1770,7 +1804,7 @@ def verdict(job, r):
     if r["failed"]:
         return "REJECTED: " + "; ".join(r["failed"]) + "."
     text = ["ACCEPTED: better than the start values on recordings the fit never used.",
-            "Inside the tolerance: " + ", ".join(f"{o} {100 * r['check'][o]['inside']:.0f}%" for o in compare) + "."]
+            "Inside the tolerance: " + ", ".join(f"{o} {share_inside(r['check'][o]['inside'])}" for o in compare) + "."]
     if r["worse"]:
         text.append(f"WORSE than the start values: {', '.join(r['worse'])}.")
     if not r["old_values"]:
@@ -1793,7 +1827,7 @@ def report(job, r, dcm):
             if e["no_number"]:
                 lines.append(row(o, values, which, f"no number for {e['no_number']} samples", *[""] * 4))
                 continue
-            lines.append(row(o, values, which, f"{e['mse']:.4g}", f"{np.sqrt(e['mse']):.4g} {s['unit']}", f"{e['bias']:+.3g}", f"{e['worst']:.4g}", f"{100 * e['inside']:.0f}% in ±{s['tolerance']:g}"))
+            lines.append(row(o, values, which, f"{e['mse']:.4g}", f"{np.sqrt(e['mse']):.4g} {s['unit']}", f"{e['bias']:+.3g}", f"{e['worst']:.4g}", f"{share_inside(e['inside'])} in ±{s['tolerance']:g}"))
     lines += ["", f"The held-out recordings have been scored for {r['looks']} version(s) of this work." + (" Each further look makes this number more optimistic; only new recordings bring back a fresh one." if r["looks"] > 1 else ""),
               "", "## Held-out recordings", "", row("Recording", "Length", *[f"{o} RMSE / worst (at)" for o in compare], "Outside the fitted range"), row(*["---"] * (len(compare) + 3))]
     for p in r["recordings"]:
