@@ -252,9 +252,9 @@ class CalfitTest(unittest.TestCase):
         self.run_tool("fit", self.line_job({"name": "C_BYTE", "start": 5}, slope=62, model='def predict(u, cal):\n    return {"z": cal["C_BYTE"] * u["x"]}\n'))
         self.assertEqual(self.result()["values"]["C_BYTE"], {**self.result()["values"]["C_BYTE"], "value": [60.0], "flag": ["at limit"]})
 
-    def test_a_value_without_influence_is_not_settled(self):
+    def test_a_value_without_influence_is_marked(self):
         self.run_tool("fit", self.line_job({"name": "C_C", "start": 390, "min": 380, "max": 420}, model='def predict(u, cal):\n    return {"z": u["x"] + 0 * cal["C_C"]}\n'))
-        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["unsettled"])
+        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["no effect"])
 
     def test_a_cell_only_two_recordings_reach_is_marked(self):
         job = self.map_job()
@@ -476,6 +476,42 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(v["C_CURVE"]["value"][0], 30, delta=0.05)
         self.assertEqual(v["C_CURVE"]["flag"], ["not smooth"])
 
+    def test_limits_and_thresholds_far_from_the_start_are_found(self):
+        for model, true, start, goal in (
+                ('np.minimum(cal["C_C"] * u["x"], cal["C_LIMIT"])', lambda x: np.minimum(3 * x, 240), (2, 390), (3, 240)),
+                ('np.where(u["x"] > cal["C_LIMIT"], cal["C_C"] * u["x"] - 0.2 * cal["C_LIMIT"], 0.5 * u["x"])',
+                 lambda x: np.where(x > 50, 2 * x - 10, 0.5 * x), (1, 95), (2, 50))):
+            for k in range(7):
+                x = self.random.uniform(0, 100, 300)
+                self.csv(f"r{k}.csv", time=np.arange(300.0), x=x, z=true(x) + self.random.normal(0, 0.5, 300))
+            (self.dir / "ecu.a2l").write_text(A2L.replace("C_LOCKED", "C_LIMIT").replace("0 3 READ_ONLY", "0 400"), encoding="utf-8")
+            code, out = self.run_tool("fit", self.job("import numpy as np\ndef predict(u, cal):\n    return {\"z\": " + model + "}\n", step_s=1.0, signals={"x": "x"}, check="r6.csv",
+                                                      compare={"z": {"channel": "z", "tolerance": 5}}, fit=[{"name": n, "start": v} for n, v in zip(("C_C", "C_LIMIT"), start)]))
+            self.assertEqual(code, 0, out)
+            v = self.result()["values"]
+            np.testing.assert_allclose([v["C_C"]["value"][0], v["C_LIMIT"]["value"][0]], goal, rtol=0.01)
+            self.assertEqual(v["C_LIMIT"]["flag"], ["" if start[1] == 390 else "not smooth"])
+
+    def test_a_slow_output_counts_only_where_it_was_measured(self):
+        model = 'def start(u, measured, cal):\n    return {"z": measured["z"]}\ndef step(u, x, cal, dt):\n    return {"z": x["z"] + dt * (u["x"] - x["z"]) / cal["C_C"]}, x\n'
+        for k in range(6):
+            x = np.repeat(self.random.uniform(0, 100, 20), 40)
+            z = np.zeros(800)
+            for n in range(799):
+                z[n + 1] = z[n] + (x[n] - z[n]) / 8
+            rows = [f"{n},{x[n]:.9g},{z[n]:.9g}" if n % 10 == 0 else f"{n},{x[n]:.9g}," for n in range(800)]
+            (self.dir / f"r{k}.csv").write_text("time,x,z\n" + "\n".join(rows) + "\n", encoding="utf-8")
+        code, out = self.run_tool("fit", self.job(model, step_s=1.0, signals={"x": "x"}, check="r5.csv", compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_C", "start": 3}]))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("could be used", out)
+        self.assertAlmostEqual(self.result()["values"]["C_C"]["value"][0], 8, delta=0.01)
+
+    def test_the_mean_does_not_reach_into_a_hole(self):
+        t = np.array([*np.arange(0, 10, 0.1), *np.arange(18, 30, 0.1)])
+        out = calfit.on_grid(t, np.where(t < 14, 0.0, 100.0), np.arange(0.0, 30), 1.0, False, None)
+        self.assertEqual(set(out[np.isfinite(out)].round(9)), {0, 100})
+        self.assertEqual(np.isnan(out).sum(), 7)
+
     def test_data_that_only_some_recordings_have(self):
         for k in range(5):
             x = self.random.uniform(0, 10, 200) + (20 if k % 2 else 0)
@@ -499,6 +535,14 @@ class CalfitTest(unittest.TestCase):
     def test_mistakes_in_the_job_are_refused(self):
         rows = [[truth(x, y) for x in X] for y in Y]
         self.assertIn("a list per x point", self.run_tool("fit", self.map_job(start=rows))[1])
+        for change, words in (({"step_s": "1"}, "step_s has to be"), ({"compare": {"z": "z"}}, "compare.z needs an object"), ({"signals": {"x": {"hold": True}}}, "signals.x needs"),
+                              ({"fit": ["C_MAP", {"name": "C_MAP", "max": 2}]}, "C_MAP is in fit twice"), ({"fit": [{"name": "C_MAP", "min": "1"}]}, "min has to be"), ({"a2l": "no.a2l"}, "no.a2l")):
+            job = self.map_job()
+            job.write_text(json.dumps({**json.loads(job.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+            code, out = self.run_tool("fit", job)
+            self.assertEqual(code, 2)
+            self.assertIn(words, out)
+            self.assertNotIn("Traceback", out)
         self.assertIn("unknown keys in fit: maximum", self.run_tool("fit", self.line_job({"name": "C_C", "start": 5, "maximum": 5}))[1])
 
     def test_a_falling_axis_of_a_table_that_is_only_read_is_refused(self):
@@ -726,6 +770,15 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(calfit.read_csv(path, ["q"], {"time": "time"})["q"][0].tolist(), [0, 0.01])
         path.write_text("time;q;e\n0;1.200;1,5\n", encoding="utf-8")
         self.assertIn("1.200", calfit.read_csv(path, ["q"], {})[None])
+
+    def test_csv_that_cannot_be_right(self):
+        path = self.dir / "one.csv"
+        for text, words in (("time,q\n0,0\n1,0,75\n", "row 3: more cells"), ("time [ms],q\n0,1\n", "is in ms"), ("time_ms,q\n0,1\n", "is in ms"), ("", "no column names")):
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(calfit.JobError, words):
+                calfit.read_csv(path, ["q"], {})
+        path.write_text("time\tq\n0\t1,5\n", encoding="utf-16")
+        self.assertEqual(calfit.read_csv(path, ["q"], {})["q"][1].tolist(), [1.5])
 
     def test_csv_commas(self):
         path = self.dir / "one.csv"
