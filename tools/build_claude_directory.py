@@ -8,7 +8,8 @@ requirements scripts and hook, the OpenCode adapter), so the directory gets a ge
 directory/claude/plotune with only what it accepts. That copy is what the directory submission points
 at (plugin path `directory/claude/plotune`); it is never edited by hand.
 
-What it holds: the plugin manifest (homepage set to the public docs), the MCP config, every skill,
+What it holds: the plugin manifest (homepage set to the public docs), the MCP config, every skill
+except FULL_ONLY_SKILLS (they need a script),
 the JSON references, schemas and examples the skills cite, the Markdown docs, the listing icon
 (.claude-plugin/icon.png, where the directory reads it), the
 changelog, the repository LICENSE, and a README from tools/claude-directory/README.md with {version}
@@ -44,6 +45,8 @@ COPIED = [
 ]
 MANIFEST_FIELDS = {"name", "version", "description", "author", "keywords", "skills", "mcpServers", "displayName",
                    "homepage", "repository", "license", "icon", "privacyPolicyUrl"}
+# Skills that are nothing without a script; the edition leaves them out whole.
+FULL_ONLY_SKILLS = {"skills/bench-calibration"}
 REFUSED_NAMES = {"claude.md", "claude.local.md", "agents.md"}
 # Text between these markers needs the full plugin (local scripts, templates, migrations) and is left out.
 FULL_ONLY = re.compile(r"^<!-- full-plugin-only -->\n.*?\n<!-- /full-plugin-only -->\n|<!-- full-plugin-only -->.*?<!-- /full-plugin-only -->",
@@ -105,6 +108,8 @@ def generate(root: Path) -> dict:
             continue
         for file in _files(base):
             rel = file.relative_to(src).as_posix()
+            if any(rel.startswith(f"{skill}/") for skill in FULL_ONLY_SKILLS):
+                continue
             out[rel] = _checked(file, rel, suffixes)
     try:
         template = (root / README_TEMPLATE).read_text(encoding="utf-8")

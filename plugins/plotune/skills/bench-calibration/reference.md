@@ -1,0 +1,100 @@
+# Job file, model file, results
+
+## job.json
+
+Paths are relative to the job file.
+
+```json
+{
+  "a2l": "motor.a2l",
+  "start": "today.dcm",
+  "model": "model.py",
+  "recordings": "recordings/*.csv",
+  "check": ["recordings/run_12.csv", "recordings/run_31.csv"],
+  "step_s": 0.5,
+  "signals": {"speed": "motor_speed", "current": "i_s", "coolant": "coolant_temp"},
+  "compare": {
+    "winding": {"channel": "winding_temp", "unit": "K", "tolerance": 3, "max_error": 10}
+  },
+  "fit": [
+    "MT_CTth",
+    {"name": "MT_RWdg", "min": 0.005, "max": 0.05},
+    {"name": "MT_GMag", "x": [0, 2000, 4000, 6000], "start": 5}
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `start` | DCM 2.0 file with today's values and axis points. Everything the model reads must be here or have a `start` in `fit` |
+| `recordings` | One pattern or a list |
+| `check` | The held-out recordings. If it is missing, the script stops and proposes a random fifth to copy into the job. Pick whole recordings that look like real use, before you look at any result |
+| `step_s` | The step time of the ECU function. Faster signals are averaged over a step, slower ones interpolated. A larger step makes trials faster; use the real one for the final fit |
+| `signals` | Model name to channel name. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too |
+| `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. An output that is inside it less than half the time rejects the result. `max_error` is optional: one larger error on a held-out recording rejects the result |
+| `fit` | Names, or objects with tighter `min` and `max`, or with `start` (and `x`, `y`) when there is no DCM (the report then says that beating the start values proves little). A MAP's `start` is a list per x point, or one number. Give the axis points the ECU really has: the Calibration panel's import writes the values, not the axes |
+| `time` | The time channel of a CSV, in seconds. Default: the first column |
+| `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half |
+| `out` | Result folder of its own, without recordings in it. Default: `calibration` |
+
+Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENTICAL, LINEAR or first-order RAT_FUNC conversion. A COMPU_METHOD that is missing from the A2L is refused. Of several MODULEs the first is read. Values are rounded to what the ECU can store before they are scored.
+
+## model.py
+
+The script runs many candidates and all recordings at once, so every value is a numpy array. **Use only elementwise operations**: `numpy.where` instead of `if`, `numpy.clip` instead of `min` and `max`, no loops over samples. Never change `u` or `x` in place (`speed /= 2`); that stops with an error.
+
+| Call | Gives |
+|---|---|
+| `cal["NAME"]` | a VALUE |
+| `cal.curve("NAME", x)` | a CURVE at x, linear, held at the ends |
+| `cal.map("NAME", x, y)` | a MAP at x and y, bilinear, held at the edges |
+| `cal.block("NAME", 3)` | value 3 of a VAL_BLK, counted from 0 |
+
+**Without memory** (a torque map, a sensor curve):
+
+```python
+def predict(u, cal):
+    return {"torque": cal.map("TQ_Map", u["speed"], u["current"]) - cal.curve("TQ_Friction", u["speed"])}
+```
+
+**With memory** (temperatures, state of charge, filters). `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample:
+
+```python
+def start(u, measured, cal):
+    return {"winding": measured["winding"], "housing": u["coolant"]}
+
+def step(u, x, cal, dt):
+    loss = cal["MT_RWdg"] * u["current"] ** 2 * (1 + 0.0039 * (x["winding"] - 20))
+    flow = cal["MT_GWdg"] * (x["winding"] - x["housing"])
+    out = cal["MT_GCol"] * (x["housing"] - u["coolant"])
+    return ({"winding": x["winding"] + dt * (loss - flow) / cal["MT_CWdg"],
+             "housing": x["housing"] + dt * (flow - out) / cal["MT_CHsg"]},
+            {"winding": x["winding"]})
+```
+
+`step` never sees the measured outputs, so the model cannot copy them.
+
+**Fix one value of every group that only acts as a ratio.** In the example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
+
+## Results, in the `out` folder
+
+| File | Content |
+|---|---|
+| `fit.json` | Values, cross-validated errors and marks, after `fit` |
+| `report.md` | The report, after `check`. A new `fit` removes it and the DCM file |
+| `calibration.dcm` or `calibration-rejected.dcm` | The fitted values with their axes, after `check` |
+| `check/*.csv` | Inputs, measured, fitted and start-value curves of each held-out recording |
+| `result.json`, `looks.json` | All numbers; which versions were scored on each held-out recording. A recording exported again, or another `out` folder, starts a new count |
+
+`check` ends with 0 when accepted, 1 when rejected, 2 on an error. The DCM file is tested with Plotune's Calibration panel, not with INCA or CANape.
+
+## When the fit is poor
+
+| You see | Try |
+|---|---|
+| Cross-validated error far above the fit error | Fewer values, or coarser tables |
+| Error grows during a recording | A missing slow effect: another heat node, a drift, a wrong start state |
+| Error only in one input range | A curve over that input instead of one value |
+| Many values not settled | Fix the known ones; remove effects the data cannot show |
+| "no finite result with the start values" | The start values make the model unstable: check units and `step_s` |
+| Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes |

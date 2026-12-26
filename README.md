@@ -18,7 +18,7 @@ Plotune is for engineers who build and test electronics and hardware. It links e
 
 | Plugin | Version | What it does |
 |---|---|---|
-| [`plotune`](plugins/plotune) | 0.2.0 | One connection to Plotune (`mcp.plotune.net`): requirements (RMS), Stream event history, cloud Nexus sessions and project files, with orientation skills and the requirements-engineering skills. Replaces `plotune-stream` for gateway users. |
+| [`plotune`](plugins/plotune) | 0.3.0 | One connection to Plotune (`mcp.plotune.net`): requirements (RMS), Stream event history, cloud Nexus sessions and project files, with orientation skills and the requirements-engineering skills. Replaces `plotune-stream` for gateway users. |
 | [`plotune-requirements`](plugins/plotune-requirements) | 0.12.0 | Portable continuous requirements engineering: Draft decomposition, approval governance, review, change impact and multi-agent delivery. |
 | [`plotune-nexus`](plugins/plotune-nexus) | 0.3.2 | Automotive engineering skills (CAN/DBC, A2L/XCP, UDS, AUTOSAR, safety and security work products) plus Plotune Nexus MCP workflows for hardware execution, artifacts and diagnostics. You enter your own Nexus device's MCP URL when enabling it. |
 | [`plotune-stream`](plugins/plotune-stream) | 0.2.3 | Connects to the Plotune Stream MCP (`stream.plotune.net`) and teaches safe, bounded querying of engineering event history. |

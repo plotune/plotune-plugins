@@ -28,6 +28,7 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history through the gateway, analysis jobs, and which tools need your confirmation. |
 | `pltx-recordings` | When an agent should record or analyse measurement data as PLTX, and how: safe recording, finding an event, comparing two runs, converting CAN and MF4 logs. Works without the MCP server; uses the open-source `pltxfile` package. |
+| `bench-calibration` | Fits the calibration values of an ECU, inverter or battery function (maps, curves, single values) to bench recordings, checks them on recordings the fit never used, and writes a DCM file for the Calibration panel with a report of where the data is not enough. Runs `scripts/calfit.py` in the skill's folder on the user's machine (Python and `numpy`), without the MCP server. Not in the Claude directory edition, which cannot ship scripts. |
 | 11 requirements skills | `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`. |
 
 ## What is bundled, and from where
