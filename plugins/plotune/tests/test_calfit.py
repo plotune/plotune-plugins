@@ -458,6 +458,44 @@ class CalfitTest(unittest.TestCase):
         calfit.write_dcm(self.dir / "o.dcm", [], epk, [])
         self.assertIn(r'EPK "SW  1.2 \"a\" \\ \"b\" "', (self.dir / "o.dcm").read_text(encoding="utf-8"))
 
+    def test_switch_points_and_rounding(self):
+        def go(model, true, fit, **limits):
+            for k in range(7):
+                x = self.random.uniform(0, 100, 300)
+                self.csv(f"r{k}.csv", time=np.arange(300.0), x=x, z=true(x) + self.random.normal(0, 0.1, 300))
+            code, out = self.run_tool("fit", self.job("import numpy as np\ndef predict(u, cal):\n    return {\"z\": " + model + "}\n", step_s=1.0, signals={"x": "x"},
+                                                      check="r6.csv", compare={"z": {"channel": "z", "tolerance": 1}}, fit=fit))
+            self.assertEqual(code, 0, out)
+            return self.result()["values"]
+        v = go('np.where(u["x"] > cal["C_C"], cal["C_BYTE"], 2.0)', lambda x: np.where(x > 50, 5.0, 2.0),
+               [{"name": "C_C", "start": 65, "max": 100}, {"name": "C_BYTE", "start": 5.5}])
+        self.assertAlmostEqual(v["C_C"]["value"][0], 50, delta=1)
+        self.assertEqual((v["C_C"]["flag"], v["C_BYTE"]["flag"], v["C_BYTE"]["value"]), (["not smooth"], [""], [5]))
+        v = go('np.floor((cal["C_C"] * u["x"] + cal["C_CURVE_"]) / 0.05) * 0.05'.replace('cal["C_CURVE_"]', 'cal.curve("C_CURVE", 0 * u["x"])'),
+               lambda x: 2.5 * x + 30 - 0.025, [{"name": "C_C", "start": 2.2}, {"name": "C_CURVE", "x": [0], "start": 35}])
+        self.assertAlmostEqual(v["C_CURVE"]["value"][0], 30, delta=0.05)
+        self.assertEqual(v["C_CURVE"]["flag"], ["not smooth"])
+
+    def test_data_that_only_some_recordings_have(self):
+        for k in range(5):
+            x = self.random.uniform(0, 10, 200) + (20 if k % 2 else 0)
+            self.csv(f"r{k}.csv", time=np.arange(200.0), x=x, z=2 * x)
+        model = 'def predict(u, cal):\n    return {"z": cal.curve("C_CURVE", u["x"])}\n'
+        job = self.job(model, step_s=1.0, signals={"x": "x"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}},
+                       fit=[{"name": "C_CURVE", "x": X, "start": 5}])
+        with unittest.mock.patch.object(calfit, "MIN_CELL_RECORDINGS", 2):
+            code, out = self.run_tool("fit", job)
+        self.assertEqual(code, 0, out)
+        for k in range(7):
+            g = np.repeat([0, 1 if k != 2 else 2], 100)
+            self.csv(f"r{k}.csv", time=np.arange(200.0), g=g, z=np.where(g == 2, 10.0, 5.0) + self.random.normal(0, 0.1, 200))
+        model = 'import numpy as np\ndef predict(u, cal):\n    return {"z": np.where(u["g"] == 2, cal["C_C"], cal["C_BYTE"])}\n'
+        code, out = self.run_tool("fit", self.job(model, step_s=1.0, signals={"g": {"channel": "g", "hold": True}}, check="r6.csv",
+                                                  compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_C", "start": 9.9}, {"name": "C_BYTE", "start": 4}]))
+        self.assertEqual(code, 0, out)
+        v = self.result()["values"]
+        self.assertEqual((v["C_C"]["flag"], v["C_BYTE"]["flag"]), (["not cross-checked"], [""]))
+
     def test_mistakes_in_the_job_are_refused(self):
         rows = [[truth(x, y) for x in X] for y in Y]
         self.assertIn("a list per x point", self.run_tool("fit", self.map_job(start=rows))[1])
@@ -672,11 +710,28 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(len(parts), 1)
         self.assertEqual(sorted(set(parts[0]["u"]["gear"])), [1, 2, 3])
 
+    def test_a_lost_sample_is_no_hole(self):
+        gear = {0: 1, 500: 2, 9000: 3}
+        rows = [f"{k / 10},{k if k % 10 == 0 and k not in (1000, 4000) else ''},{gear.get(k, '')},{k if k % 10 == 0 and k not in (1000, 4000) else ''}" for k in range(10000)]
+        parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, step=0.1)
+        self.assertEqual((len(parts), sorted(set(parts[0]["u"]["gear"]))), (1, [1, 2, 3]))
+
+    def test_csv_time_column_and_width(self):
+        path = self.dir / "one.csv"
+        for text, words in ((",time,q\n0,0.00,1\n1,0.01,1\n", "may be a row number"), ("time,q\nms,A\n0,1\n", "in seconds"), ("time,q\n0,1,1,6\n", "more cells")):
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(calfit.JobError, words):
+                calfit.read_csv(path, ["q"], {})
+        path.write_text(",time,q\n0,0.00,1\n1,0.01,1\n", encoding="utf-8")
+        self.assertEqual(calfit.read_csv(path, ["q"], {"time": "time"})["q"][0].tolist(), [0, 0.01])
+        path.write_text("time;q;e\n0;1.200;1,5\n", encoding="utf-8")
+        self.assertIn("1.200", calfit.read_csv(path, ["q"], {})[None])
+
     def test_csv_commas(self):
         path = self.dir / "one.csv"
         def read(text):
             path.write_text(text, encoding="utf-8")
-            return calfit.read_csv(path, ["q", "z"], None)
+            return calfit.read_csv(path, ["q", "z"], {})
         for text in ('time,cells,q,z\n0,"3.1,3.2,3.3",1000,500\n', 'time;cells;q;z\n0;"3.1,3.2,3.3";1000;500\n', 'time;cells;q;z\n0;01.02.2024;1000,0;500\n'):
             self.assertEqual([read(text)[c][1][0] for c in "qz"], [1000, 500])
         for text in ("time\tq\tz\n0.5\t1,200\t20.5\n", 'time;q;z\n0.5;"1,200";20\n'):
@@ -696,10 +751,28 @@ class CalfitTest(unittest.TestCase):
             f.append([Signal((t > 9).astype("u1"), t, name="gear", conversion={"val_0": 0, "text_0": b"P", "val_1": 1, "text_1": b"D"}), Signal(t, t, name="m")])
             f.append([Signal(2 * t, t, name="m")])
             f.save(self.dir / "a.mf4")
-        self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["gear"], None)["gear"][1].tolist(), (t > 9).tolist())
+        self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["gear"], {"signals": {}, "compare": {}})["gear"][1].tolist(), (t > 9).tolist())
         with self.assertRaisesRegex(calfit.JobError, 'write the one you want as "0:m"'):
-            calfit.read_mf4(self.dir / "a.mf4", ["m"], None)
-        self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["1:m"], None)["1:m"][1][3], 6)
+            calfit.read_mf4(self.dir / "a.mf4", ["m"], {"signals": {}, "compare": {}})
+        self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["1:m"], {"signals": {}, "compare": {}})["1:m"][1][3], 6)
+
+    def test_mf4_text_for_some_numbers(self):
+        try:
+            from asammdf import MDF, Signal
+            from asammdf.blocks.conversion_utils import from_dict
+        except ImportError:
+            self.skipTest("asammdf is not installed")
+        t = np.arange(20.0)
+        with MDF() as f:
+            make = lambda name, raw, **conversion: Signal(np.asarray(raw, "u1"), t, name=name, conversion=from_dict(conversion))
+            f.append([make("gear", [0] * 10 + [3] * 10, val_0=0, text_0="Neutral", default_addr=from_dict({"a": 1.0, "b": 0.0})),
+                      make("temp", [60] * 19 + [255], val_0=255, text_0="SNA", default_addr=from_dict({"a": 1.0, "b": -40.0})),
+                      make("lost", [255] * 20, val_0=255, text_0="SNA", default_addr=from_dict({"a": 1.0, "b": -40.0}))])
+            f.save(self.dir / "a.mf4")
+        v = calfit.read_mf4(self.dir / "a.mf4", ["gear", "temp", "lost"], {"signals": {"g": {"channel": "gear", "hold": True}}, "compare": {}})
+        self.assertEqual(v["gear"][1].tolist(), [0] * 10 + [3] * 10)
+        self.assertEqual(v["temp"][1][:19].tolist(), [20] * 19)
+        self.assertTrue(np.isnan(v["temp"][1][19]) and np.isnan(v["lost"][1]).all())
 
     def test_two_spellings_of_one_path_are_one_recording(self):
         job = self.map_job()

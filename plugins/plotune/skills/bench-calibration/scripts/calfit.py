@@ -306,11 +306,13 @@ def write_dcm(path, items, epk, comments):
 NO_VALUE = {"", "-", "na", "n/a", "null", "none"}
 
 
-def read_csv(path, channels, time):
+def read_csv(path, channels, job):
     head, _, text = read_text(path).partition("\n")
     delimiter = max(",;\t", key=head.count)
     names = [n.strip() for n in next(csv.reader([head], delimiter=delimiter))]
-    time = time or names[0]
+    time = job.get("time") or names[0]
+    if not time:
+        raise JobError(f"{path}: the first column has no name, so it may be a row number; name the time channel as \"time\" in the job. The columns are {', '.join(names[1:])}")
     missing = [c for c in [time, *channels] if c not in names]
     if missing:
         raise JobError(f"{path}: no channel {', '.join(missing)}; it has {', '.join(names)}")
@@ -327,6 +329,10 @@ def read_csv(path, channels, time):
     first = next(csv.reader(rows[:1], delimiter=delimiter), [])
     first = first[names.index(time)].strip() if len(first) > names.index(time) else ""
     skipped = 0 if re.match(r"[-+]?[\d.]", first) else 1  # a row with units
+    if skipped and first.strip("[]() ").lower() in {"ms", "us", "µs", "ns", "min", "h"}:
+        raise JobError(f"{path}: {time} is in {first}, it has to be in seconds")
+    if any(cell.strip() for row in csv.reader(rows[skipped:skipped + 1], delimiter=delimiter) for cell in row[len(names):]):
+        raise JobError(f"{path}: the first row has more cells than the header; are there decimal commas in a comma-separated file?")
     columns = [names.index(c) for c in [time, *channels]]
     data = None
     if plain:
@@ -335,7 +341,7 @@ def read_csv(path, channels, time):
         except ValueError:  # empty cells or text
             pass
     if data is None:
-        data, commas, points = [], None, None
+        data, commas, points, grouped = [], None, None, True
         for k, row in enumerate(csv.reader(rows[skipped:], delimiter=delimiter), 2 + skipped):
             cells = [row[c].strip() if c < len(row) else "" for c in columns]
             if decimal_comma:
@@ -343,22 +349,27 @@ def read_csv(path, channels, time):
                 points = next((c for c in cells if "." in c), points)
                 if commas and points:
                     raise JobError(f"{path}, row {k}: {commas} has a comma and {points} a point; write all numbers with a decimal point and without thousands separators")
+                grouped = grouped and all(re.fullmatch(r"[-+]?[1-9]\d{0,2}(\.\d{3})+", c) for c in cells if "." in c)
                 cells = [c.replace(",", ".") for c in cells]
             try:
                 data.append([np.nan if c.lower() in NO_VALUE else float(c) for c in cells])
             except ValueError as exc:
                 raise JobError(f"{path}, row {k}: {exc}") from exc
         unsure = unsure and (commas or plain)
+        if points and grouped:
+            unsure = points
         data = np.array(data, float).reshape(-1, len(columns))
     if not len(data) or np.isnan(data[:, 0]).all():
         raise JobError(f"{path}: {time} is not a number of seconds")
     out = {c: (data[:, 0], data[:, i + 1]) for i, c in enumerate(channels)}
-    if unsure:
+    if isinstance(unsure, str):
+        out[None] = f"the point in numbers such as {unsure} was read as a decimal point; if it separates thousands, write the file without it"
+    elif unsure:
         out[None] = "every comma was read as a decimal comma (1,200 is 1.2); if it separates thousands, write the file without it"
     return out
 
 
-def read_pltx(path, channels, _time):
+def read_pltx(path, channels, _job):
     try:
         import pltxfile
     except ImportError as exc:
@@ -367,12 +378,13 @@ def read_pltx(path, channels, _time):
         return {c: tuple(np.asarray(a, float) for a in f.read(c)) for c in channels}
 
 
-def read_mf4(path, channels, _time):
+def read_mf4(path, channels, job):
     try:
         from asammdf import MDF
     except ImportError as exc:
         raise JobError("MF4 recordings need: pip install asammdf") from exc
     out = {}
+    held = {s["channel"] for s in [*job["signals"].values(), *job["compare"].values()] if s.get("hold")}
     with MDF(str(path)) as f:
         for c in channels:
             group, name = re.fullmatch(r"(?:(\d+):)?(.*)", c, re.S).groups()
@@ -382,9 +394,16 @@ def read_mf4(path, channels, _time):
             if len(places) > 1:
                 raise JobError(f"{c} is in the channel groups {', '.join(str(g) for g, _ in places)}; write the one you want as \"{places[0][0]}:{name}\"")
             s = f.get(group=places[0][0], index=places[0][1])
-            if s.samples.dtype.kind not in "fiub":  # a state shown as text: its number
-                s = f.get(group=places[0][0], index=places[0][1], raw=True)
-            out[c] = (np.asarray(s.timestamps, float), np.asarray(s.samples, float))
+            v, numeric = s.samples, s.samples.dtype.kind in "fiub"
+            if not numeric or np.isnan(v).any():  # text for some numbers or all of them
+                raw = f.get(group=places[0][0], index=places[0][1], raw=True)
+                blocks = getattr(raw.conversion, "referenced_blocks", None) or {}
+                if any(type(b).__name__ == "ChannelConversion" for b in blocks.values()):  # "SNA" in a temperature is no value; "Neutral" in a held gear is 0
+                    v = np.asarray(v, float) if numeric else np.full(len(v), np.nan)
+                    v = np.where(np.isnan(v), raw.samples, v) if c in held else v
+                elif not numeric:  # a state: its number
+                    v = raw.samples
+            out[c] = (np.asarray(s.timestamps, float), np.asarray(v, float))
     return out
 
 
@@ -438,7 +457,7 @@ def load_recording(path, job):
     used = [*job["signals"].values(), *job["compare"].values()]
     channels = sorted({s["channel"] for s in used})
     try:
-        data = reader(path, channels, job.get("time"))
+        data = reader(path, channels, job)
         remark = data.pop(None, None)
         empty = [c for c, (t, v) in data.items() if not (np.isfinite(t) & np.isfinite(v)).any()]
         if empty:
@@ -459,12 +478,12 @@ def load_recording(path, job):
         raise JobError(str(exc) if str(path) in str(exc) else f"{path}: {exc}") from exc
     except Exception as exc:  # the readers of the packages have errors of their own
         raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
-    # A hole of the whole recording is where every channel misses samples, each by its own sample interval; held signals
-    # count only if there is nothing else. The gap limit of a slow channel in `on_grid` is wide and would hide it.
+    # A hole of the whole recording is where every channel misses two samples or more in a row; held signals count only
+    # if there is nothing else. The wider gap limit of a slow channel in `on_grid` would hide it.
     def there(t, v):
         t = t[np.isfinite(t) & np.isfinite(v)]
         usual = float(np.median(np.diff(t))) if len(t) > 1 else step
-        return np.isfinite(on_grid(t, np.zeros(len(t)), grid, step, False, job.get("max_gap_s") or max(3 * step, 1.5 * usual)))
+        return np.isfinite(on_grid(t, np.zeros(len(t)), grid, step, False, job.get("max_gap_s") or max(3 * step, 2.5 * usual)))
 
     present = np.any([there(*data[c]) for c in timed], axis=0)
     # A state may have changed in a hole of the whole recording, so it is unknown until its next sample.
@@ -476,7 +495,8 @@ def load_recording(path, job):
             for a in edges:
                 following = t[t > grid[a] - step / 2]
                 values[k][a:np.searchsorted(grid, following[0] - clock_noise(grid, step)) if len(following) else None] = np.nan
-    good = present & np.all([np.isfinite(v) for v in u.values()], axis=0)
+    seen = [v for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items() if not signals[k].get("hold")]
+    good = (np.any(np.isfinite(seen), axis=0) if seen else present) & np.all([np.isfinite(v) for v in u.values()], axis=0)
     ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
     parts, i, name = [], 0, Path(path).name
     while i < len(grid):
@@ -506,9 +526,10 @@ def load_recording(path, job):
         return parts, kept, "; ".join(notes) or None
     named = [*((s["channel"], u[k]) for k, s in job["signals"].items()), *((s["channel"], m[k]) for k, s in job["compare"].items())]
     holes = sorted(((float(np.mean(np.isnan(v))), c) for c, v in named), reverse=True)[:3]
-    return parts, kept, "; ".join([*notes, f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; no value of "
+    return parts, kept, "; ".join([*notes, f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; "
+                         + ("no value of " if holes[0][0] > 0 else "the stretches between the holes are too short")
                          + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0)
-                                          + ". A larger max_gap_s bridges short holes"])
+                         + ". A larger max_gap_s bridges short holes"])
 
 
 # ───────────── the calibration values a model reads ─────────────
@@ -518,7 +539,9 @@ class Cal:
 
     def __init__(self, tables, free=(), matrix=None, count=None, owner=None):
         rows = 1 if matrix is None else len(matrix)
-        self.v = {n: np.repeat(np.asarray(t["values"], float)[None], rows, 0) for n, t in tables.items()}
+        moved = {name for name, _ in free}  # only these are copied per candidate: a DCM can hold a million other values
+        self.v = {n: np.repeat(v[None], rows, 0) if n in moved else np.broadcast_to(v, (rows, *v.shape))
+                  for n, t in tables.items() for v in [np.asarray(t["values"], float)]}
         for k, (name, index) in enumerate(free):
             self.v[name][(slice(None), *index)] = matrix[:, k]
         for v in self.v.values():
@@ -689,6 +712,8 @@ class Batch:
                     state = {k: np.broadcast_to(np.asarray(v)[:1], (rows, alive)) for k, v in state.items()}
                 yield self._checked(y, rows, alive), self.m[:, t, :alive], t
 
+    jumpy = frozenset()  # the values that `search` found to jump: they get wide steps
+
     def errors(self, cal):
         """Sum of squared errors in tolerances, per candidate; a run that blows up counts as infinite."""
         total = 0.0
@@ -718,11 +743,11 @@ class Batch:
         within = np.concatenate([4 * np.arange(n) // n for n in self.lengths])
         return (4 * self.owner[0] + within)[at:at + columns]
 
-    def normal(self, tables, free, p, lower, upper, blocks=None):
+    def normal(self, tables, free, p, lower, upper, blocks=None, widen=1):
         """Gauss-Newton matrix and gradient from finite differences, all parameters in one run.
 
         `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording."""
-        h = self._steps(tables, free, p, lower, upper)
+        h = self._steps(tables, free, p, lower, upper, widen)
         n = len(free)
         cal = Cal(tables, free, np.vstack([p, p + np.diag(h)]))
         H, g, total, held = np.zeros((n, n)), np.zeros(n), 0.0, []
@@ -748,6 +773,12 @@ class Batch:
         flush()
         return H, g, total
 
+    def jumps(self, tables, free, p, lower, upper):
+        """Two masks: values without any effect, and values where the model switches or rounds. There the effect of a tiny
+        step is a few samples that jump, and the slope is far steeper than over a wider step."""
+        fine, wide = (np.diag(self.normal(tables, free, p, lower, upper, widen=w)[0]) for w in (1, 100))
+        return fine == 0, fine > 3 * wide
+
     def _effect(self, tables, free, p, k, h):
         """The largest change of any output, as a share of its size, when value k[i] moves by h[i]."""
         shifted = np.repeat(p[None], len(k) + 1, 0)
@@ -758,10 +789,11 @@ class Batch:
             scale = np.maximum(scale, np.abs(y[:, 0]).max(1))
         return (change / np.maximum(scale, 1e-300)[:, None]).max(0)
 
-    def _steps(self, tables, free, p, lower, upper):
+    def _steps(self, tables, free, p, lower, upper, widen):
         """The finite-difference steps. One that changes no output visibly is widened for this one point: beside a pressure
         of 1e5 Pa the effect of a tiny step is lost in rounding, and the value would look as if it did nothing."""
         h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
+        usual = h.copy()
         signed = lambda h, k: np.where(p[k] + h > upper[k], -h, h)
         every = np.arange(len(p))
         unseen = every[self._effect(tables, free, p, every, signed(h, every)) < 1e-9]
@@ -770,6 +802,8 @@ class Batch:
             effect = self._effect(tables, free, p, np.tile(unseen, 10), signed(wider, unseen).ravel()).reshape(10, -1)
             seen = np.isfinite(effect) & (effect >= 1e-9)
             h[unseen] = np.where(seen.any(0), wider[seen.argmax(0), np.arange(len(unseen))], h[unseen])
+        coarse = np.array([cell in self.jumpy for cell in free], bool)
+        h = np.maximum(h, np.minimum(np.where(coarse, 1000 * usual, widen * h), 0.1 * (upper - lower)))
         return signed(h, every)
 
     def predict(self, cal):
@@ -845,6 +879,38 @@ def fit(batch, tables, free, start, lower, upper, log=None):
         if not improved or small >= 2:
             return p, True
     return p, False
+
+
+def search(batch, tables, free, start, lower, upper, log=None):
+    """`fit`, and where the model switches or rounds: wider steps, and single values tried over their whole range.
+    Returns the values, whether the search came to an end, and the masks of `Batch.jumps`."""
+    batch.jumpy = frozenset()
+    p, ended = fit(batch, tables, free, start, lower, upper, log)
+    idle, jumpy = batch.jumps(tables, free, p, lower, upper)
+    if not jumpy.any():
+        return p, ended, idle, jumpy
+    batch.jumpy = frozenset(cell for cell, j in zip(free, jumpy) if j)
+    best = float(batch.errors(Cal(tables, free, p[None]))[0])
+    for _ in range(5):
+        q, ended = fit(batch, tables, free, p, lower, upper, log)
+        now = float(batch.errors(Cal(tables, free, q[None]))[0])
+        p, now = (q, now) if now <= best else (p, best)
+        best = now
+        for k in np.flatnonzero(jumpy):
+            if tables[free[k][0]]["kind"] not in ("VALUE", "VAL_BLK"):
+                continue
+            reach = 20 * max(abs(p[k]), 1e-3)
+            low, high = max(lower[k], p[k] - reach), min(upper[k], p[k] + reach)
+            near = (high - low) * 0.5 ** np.arange(2, 15)
+            tries = np.clip(np.concatenate([np.linspace(low, high, 41), p[k] - near, p[k] + near]), low, high)
+            candidates = np.repeat(p[None], len(tries), 0)
+            candidates[:, k] = tries
+            errors = batch.errors(Cal(tables, free, candidates))
+            if np.nanmin(errors) < best:
+                p, best = candidates[int(np.nanargmin(errors))], float(np.nanmin(errors))
+        if best > now * (1 - 1e-3):
+            break
+    return p, ended, idle, jumpy
 
 
 # ───────────── the job ─────────────
@@ -927,7 +993,7 @@ class Job:
                 given = np.asarray(item[axis], float)
                 if not len(table[axis]) and c.kind in ("CURVE", "MAP"):
                     table[axis] = given
-                elif given.shape != np.shape(table[axis]) or not np.allclose(given, table[axis], rtol=1e-6, atol=0):
+                elif given.shape != np.shape(table[axis]) or not np.allclose(given, table[axis], rtol=1e-6, atol=1e-9 * np.max(np.abs(given), initial=0)):
                     raise JobError(f"{name}: {axis} in the job differs from the start DCM; leave it out, or give start too")
         if table is None:
             raise JobError(f"{name}: not in the start DCM; export it from the Calibration panel, or give start (and x, y) in the job")
@@ -1097,8 +1163,6 @@ def free_cells(job, batch, tables, fitted=()):
                 kept.setdefault(name, []).append(list(index))
             else:
                 free.append((name, index))
-    if not free:
-        raise JobError("no cell of the tables to fit changes an output in enough samples of the recordings")
     return free, kept
 
 
@@ -1121,8 +1185,10 @@ def _fit_part(args):
     start, lower, upper = job.start_vector(free)
     log = (lambda s: print(s, flush=True)) if talk else None
     values = {i["name"]: job.tables[i["name"]]["values"].copy() for i in job.items}
-    for attempt in range(3):
-        p, ended = fit(batch, job.tables, free, start, lower, upper, log)
+    gained = lost = ()
+    for attempt in range(3 if free else 0):
+        p, ended, idle, jumpy = search(batch, job.tables, free, start, lower, upper, log)
+        no_effect, jumps = ({cell for cell, yes in zip(free, mask) if yes} for mask in (idle, jumpy))
         for (name, index), v in zip(free, p):
             values[name][index] = v
         # A table over something the model computes may now be reached at other places than with the start values.
@@ -1134,12 +1200,14 @@ def _fit_part(args):
             kept.setdefault(name, []).append(list(index))
         stays = np.array([cell not in lost for cell in free])
         free, p, lower, upper = [c for c, s in zip(free, stays) if s], p[stays], lower[stays], upper[stays]
-        if attempt == 2 or not (gained or lost):
+        if attempt == 2 or not (gained or lost) or not (free or gained):
             break
         kept = {n: [c for c in cells if (n, tuple(c)) not in gained] for n, cells in kept.items()}
         more, more_lower, more_upper = job.start_vector(gained)
         free, start = free + gained, np.concatenate([p, more])
         lower, upper = np.concatenate([lower, more_lower]), np.concatenate([upper, more_upper])
+    if not free and not leave_out:
+        raise JobError("no cell of the tables to fit changes an output in enough samples of the recordings")
     values = {n: job.a2l[n].stored(v, *job.limits[n]) for n, v in values.items()}
     for name, cells in kept.items():  # a kept cell stays exactly as it was
         for index in map(tuple, cells):
@@ -1149,10 +1217,10 @@ def _fit_part(args):
     tables = job.with_values(values)
     if leave_out:
         rest = Batch([q for q in _worker["parts"] if q["file"] in leave_out], model, job.j)
-        return {"values": values, "predicted": rest.predict(Cal(tables)), "free": free}
+        return {"values": values, "predicted": rest.predict(Cal(tables)), "free": [cell for cell in free if cell not in no_effect]}
     predicted = batch.predict(Cal(tables))
     sigma, idle = standard_errors(batch, job.tables, free, p, lower, upper)
-    return {"values": values, "unstable": bool(gained or lost), "kept": kept, "free": free, "sigma": sigma, "idle": {cell for cell, i in zip(free, idle) if i}, "ended": ended, "predicted": predicted}
+    return {"values": values, "unstable": bool(gained or lost), "kept": kept, "free": free, "sigma": sigma, "jumps": jumps, "idle": {cell for cell, i in zip(free, idle) if i}, "ended": ended, "predicted": predicted}
 
 
 # ───────────── scores ─────────────
@@ -1269,6 +1337,8 @@ def command_fit(args):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
                 flags[index] = "unsettled"
+            if (name, index) in whole["jumps"]:
+                flags[index] = "not smooth"
             if (name, index) not in whole["idle"] and any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
                 flags[index] = "at limit"
         result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
@@ -1356,7 +1426,6 @@ def command_check(args):
     comments = [f"Fitted to {len(result['fit_recordings'])} bench recordings with Plotune bench-calibration; see report.md"]
     comments += [f"REJECTED: {f}" for f in failed]
     items = [(job.a2l[n], {**job.tables[n], "values": v}) for n, v in fitted.items()]
-    write_dcm(job.out / name, items, job.epk, comments)
     folder = job.out / "check"
     folder.mkdir(exist_ok=True)
     result["curves"] = []
@@ -1370,9 +1439,10 @@ def command_check(args):
             curve = curve[:-4] + "_.csv"
         result["curves"].append(curve)
         np.savetxt(folder / curve, np.stack(list(columns.values()), 1), delimiter=",",
-                   header=",".join(columns), comments="", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
+                   header=",".join(columns), comments="", encoding="utf-8", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
     (job.out / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     (job.out / "report.md").write_text(report(job, result, name), encoding="utf-8")
+    write_dcm(job.out / name, items, job.epk, comments)
     print_scores("start values, held-out recordings", result["check_today"], compare)
     print_scores("fitted, held-out recordings", result["check"], compare)
     print(verdict(job, result))
@@ -1423,6 +1493,7 @@ def report(job, r, dcm):
     lines += ["", "## Where not to rely on it", ""]
     weak = []
     words = {"kept": "not enough data, start value kept", "unsettled": "not settled: other recordings give a clearly different value", "at limit": "at its limit: the model may be missing something",
+             "not smooth": "not smooth: the model switches or rounds here, so the search may have stopped at a wrong value and ± is too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
     for name, c in flag_counts(r).items():
         size = np.asarray(r["values"][name]["flag"], object).size
@@ -1443,12 +1514,12 @@ def report(job, r, dcm):
         for n in singles:
             v = r["values"][n]
             lines.append(row(f"`{n}`", f"{v['start'][0]:.6g}", f"{v['value'][0]:.6g}", f"{v['plus_minus'][0]:.2g}", job.a2l[n].unit, v["flag"][0]))
-    mark = {"": "", "kept": " k", "unsettled": " ?", "at limit": " !", "not cross-checked": " *"}
+    mark = {"": "", "kept": " k", "unsettled": " ?", "at limit": " !", "not smooth": " ~", "not cross-checked": " *"}
     for n, v in r["values"].items():
         value, flag, table = np.asarray(v["value"]), np.asarray(v["flag"], object), job.tables[n]
         if value.size == 1:
             continue
-        lines += ["", f"### `{n}` {job.a2l[n].unit}", "", "k = kept, ? = not settled, ! = at its limit, * = not cross-checked", ""]
+        lines += ["", f"### `{n}` {job.a2l[n].unit}", "", "k = kept, ? = not settled, ! = at its limit, ~ = not smooth, * = not cross-checked", ""]
         x = [f"{a:g}" for a in table["x"]] or list(range(value.shape[0]))
         if value.ndim == 1:
             lines += [row("", *x), row(*["---"] * (len(x) + 1)), row("start", *[f"{a:.5g}" for a in v["start"]]),

@@ -30,7 +30,7 @@ Paths are relative to the job file.
 | `recordings` | One pattern or a list |
 | `check` | The held-out recordings. If it is missing, the script stops and proposes a random fifth to copy into the job. Pick whole recordings that look like real use, before you look at any result |
 | `step_s` | The step time of the ECU function. Faster signals are averaged over a step, slower ones interpolated. A larger step makes trials faster; use the real one for the final fit |
-| `signals` | Model name to channel name. A name that is in several channel groups of an MF4 file is written with the group: `"2:rpm"`. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too. After a hole in the whole recording (every channel without `hold` misses samples) such a signal counts as missing until its next sample, because it may have changed in between; `max_gap_s` sets how long a hole has to be. A state that an MF4 file shows as text comes as its number |
+| `signals` | Model name to channel name. A name that is in several channel groups of an MF4 file is written with the group: `"2:rpm"`. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too. After a hole in the whole recording (every channel without `hold` misses two samples or more) such a signal counts as missing until its next sample, because it may have changed in between; `max_gap_s` sets how long a hole has to be. A state that an MF4 file shows as text comes as its number; in a channel without `hold` that is otherwise numeric, a text such as "SNA" is a missing value |
 | `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. An output that is inside it less than half the time rejects the result. `max_error` is optional: one larger error on a held-out recording rejects the result |
 | `fit` | Names, or objects with tighter `min` and `max`, or with `start` (and `x`, `y`) when there is no DCM (the report then says that beating the start values proves little). A MAP's `start` is a list per x point, or one number. With a DCM, `x` and `y` are needed only for a table that has no axis points in it. Give the axis points the ECU really has: the Calibration panel's import writes the values, not the axes |
 | `time` | The time channel of a CSV, in seconds. Default: the first column |
@@ -41,7 +41,7 @@ Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENT
 
 ## model.py
 
-The script runs many candidates and all recordings at once, so every value is a numpy array. **Use only elementwise operations**: `numpy.where` instead of `if`, `numpy.clip` instead of `min` and `max`, no loops over samples. Never change `u`, `x` or a value from `cal` in place (`speed /= 2`); that stops with an error.
+The script runs many candidates and all recordings at once, so every value is a numpy array. **Use only elementwise operations**: `numpy.where` instead of `if`, `numpy.clip` instead of `min` and `max`, no loops over samples. **Leave out the rounding of the ECU's integer arithmetic**: the search needs an output that changes smoothly with every value. Never change `u`, `x` or a value from `cal` in place (`speed /= 2`); that stops with an error.
 
 | Call | Gives |
 |---|---|
