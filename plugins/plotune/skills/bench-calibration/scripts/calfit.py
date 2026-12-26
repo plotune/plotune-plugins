@@ -399,8 +399,8 @@ def load_recording(path, job):
         end = max(np.nanmax(data[c][0]) for c in timed)
         step = job["step_s"]
         if (end - start) / step > 5e7 or (
-                (end - start) / step > 1e6 and np.diff(np.unique(np.concatenate([data[c][0] for c in timed]))).max() > 0.9 * (end - start)):
-            raise JobError(f"its times run from {start:.10g} to {end:.10g} s; is there a stray time stamp?")
+                (end - start) / step > 1e6 and np.nanmax(np.diff(np.unique(np.concatenate([data[c][0][np.isfinite(data[c][0])] for c in timed])))) > 0.9 * (end - start)):
+            raise JobError(f"its times run from {start:.10g} to {end:.10g} s; is there a stray time stamp? Split the file at a long pause")
         grid = start + step * np.arange(int(np.floor((end - start) / step + 1e-6)) + 1)
         take = lambda s: on_grid(*data[s["channel"]], grid, step, s.get("hold", False), job.get("max_gap_s"))
         u = {k: take(s) for k, s in job["signals"].items()}
