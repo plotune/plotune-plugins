@@ -1,0 +1,1258 @@
+#!/usr/bin/env python3
+"""Fit the calibration values of an ECU function to bench recordings and write them as a DCM file.
+
+    calfit.py fit   job.json [--quick]   fit on the fit recordings, cross-validate, write <out>/fit.json
+    calfit.py check job.json             score the held-out recordings, write the report and the DCM file
+
+The job file, the model file and the results are described in SKILL.md and reference.md beside this script's folder.
+Needs Python 3.9+ and numpy. PLTX recordings also need pltxfile, MF4 recordings asammdf.
+"""
+import argparse
+import csv
+import glob
+import hashlib
+import importlib.util
+import json
+import os
+import random
+import re
+import sys
+import traceback
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+MIN_CELL_SAMPLES = 20    # a table cell that saw less than this keeps its start value
+MIN_CELL_RECORDINGS = 2  # ... and so does one that only one recording reached
+UNSETTLED = 0.25         # a value that moves more than this share of itself between fits is flagged
+MAX_ITERATIONS = 40
+FOLDS = 3
+
+
+class JobError(Exception):
+    """Something in the job, the A2L, the DCM or a recording that the user has to fix."""
+
+
+# ───────────── A2L (ASAM MCD-2 MC): only what a fit needs ─────────────
+
+class Quoted(str):
+    """A quoted token, so a keyword inside a description is never taken for a keyword."""
+
+
+INT_RANGE = {"UBYTE": (0, 2**8 - 1), "SBYTE": (-2**7, 2**7 - 1), "UWORD": (0, 2**16 - 1), "SWORD": (-2**15, 2**15 - 1),
+             "ULONG": (0, 2**32 - 1), "SLONG": (-2**31, 2**31 - 1)}
+FLOATS = {"FLOAT16_IEEE": np.float16, "FLOAT32_IEEE": np.float32, "FLOAT64_IEEE": np.float64}
+A2L_TOKEN = re.compile(r'/\*.*?\*/|//[^\n]*|"((?:[^"\\]|\\.|"")*)"|((?:(?!/\*|//)[^\s"])+)', re.S)
+
+
+def read_text(path):
+    data = Path(path).read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+def a2l_blocks(text):
+    """The file as nested (keyword, tokens, child blocks)."""
+    stack, begin, end = [("", [], [])], False, False
+    for m in A2L_TOKEN.finditer(text):
+        if m.group(2) is None and m.group(1) is None:
+            continue
+        token = Quoted(m.group(1)) if m.group(2) is None else m.group(2)
+        if begin:
+            stack.append((token, [], []))
+            begin = False
+        elif end:
+            end = False
+            if len(stack) > 1:
+                block = stack.pop()
+                stack[-1][2].append(block)
+        elif token == "/begin" and not isinstance(token, Quoted):
+            begin = True
+        elif token == "/end" and not isinstance(token, Quoted):
+            end = True
+        else:
+            stack[-1][1].append(token)
+    if len(stack) > 1:
+        raise JobError(f"the A2L has no /end {stack[-1][0]}")
+    return stack[0]
+
+
+def inside(block, keyword):
+    """Every block of that keyword at any depth, in file order."""
+    for child in block[2]:
+        if child[0] == keyword:
+            yield child
+        yield from inside(child, keyword)
+
+
+def number(token):
+    try:
+        return float(token)
+    except ValueError:
+        return float(int(token, 0))  # 0xFF
+
+
+def after(tokens, keyword, count=1):
+    """The tokens after an unquoted keyword, or None."""
+    for i, t in enumerate(tokens):
+        if t == keyword and not isinstance(t, Quoted):
+            return tokens[i + 1:i + 1 + count]
+    return None
+
+
+class Conversion:
+    """COMPU_METHOD: IDENTICAL, LINEAR and the first-order RAT_FUNC. Others cannot be fitted."""
+
+    def __init__(self, tokens):
+        self.kind = tokens[2] if len(tokens) > 2 else "without a type"
+        self.unit = str(tokens[4]) if len(tokens) > 4 else ""
+        try:
+            self.c = self._coefficients(tokens)
+        except (TypeError, ValueError):  # coefficients missing or unreadable: it matters only if a fit needs them
+            self.c, self.kind = None, f"{self.kind} without readable coefficients"
+
+    def _coefficients(self, tokens):
+        if self.kind == "LINEAR":
+            a, b = map(number, after(tokens, "COEFFS_LINEAR", 2))
+            return (1.0, -b, 0.0, a) if a else None          # raw = (phys - b) / a
+        elif self.kind == "RAT_FUNC":
+            a, b, c, d, e, f = map(number, after(tokens, "COEFFS", 6))
+            if a == 0 and d == 0 and b * f != c * e:
+                return b, c, e, f                            # raw = (b*phys + c) / (e*phys + f)
+        elif self.kind == "IDENTICAL":
+            return 1.0, 0.0, 0.0, 1.0
+        return None
+
+    def raw(self, phys):
+        b, c, e, f = self.c
+        return (b * phys + c) / (e * phys + f)
+
+    def phys(self, raw):
+        b, c, e, f = self.c
+        return (c - f * raw) / (e * raw - b)
+
+
+class Characteristic:
+    def __init__(self, tokens, children, conversions, layouts):
+        self.name, self.kind = str(tokens[0]), tokens[2]
+        self.conversion = conversions.get(tokens[6]) or Conversion(["", "", f"{tokens[6]} (not in the A2L)"])
+        try:
+            self.lower, self.upper = number(tokens[7]), number(tokens[8])
+        except ValueError:
+            self.lower = self.upper = np.nan
+        self.axis_points = [int(number(t[3])) for k, t, _ in children if k == "AXIS_DESCR" and len(t) > 3]  # at most
+        self.data_type = layouts.get(tokens[4])
+        self.read_only = after(tokens, "READ_ONLY", 0) is not None
+        unit = after(tokens, "PHYS_UNIT")
+        self.unit = str(unit[0]) if unit else self.conversion.unit
+
+    def why_not(self):
+        """Why this characteristic cannot be fitted, or None."""
+        if self.kind not in ("VALUE", "VAL_BLK", "CURVE", "MAP"):
+            return f"{self.kind} is not supported"
+        if self.read_only:
+            return "READ_ONLY in the A2L"
+        if self.conversion.c is None:
+            return f"conversion {self.conversion.kind} is not supported"
+        if self.data_type not in INT_RANGE and self.data_type not in FLOATS:
+            return f"data type {self.data_type} is not supported"
+        if not self.lower < self.upper:
+            return f"the A2L limits are {self.lower:g} to {self.upper:g}; give the real ones"
+        return None
+
+    def stored(self, values, lower, upper):
+        """The physical values the ECU will hold: rounded to the raw step, still inside the limits."""
+        values = np.clip(np.asarray(values, float), lower, upper)
+        raw = self.conversion.raw(values)
+        if self.data_type in FLOATS:
+            dtype = FLOATS[self.data_type]
+            raw = np.clip(raw, -float(np.finfo(dtype).max), float(np.finfo(dtype).max))
+            out = self.conversion.phys(raw.astype(dtype).astype(float))
+            # The shortest decimal that reads back as the same float, so 0.1 is written as 0.1.
+            if self.conversion.kind == "IDENTICAL":
+                out = np.vectorize(lambda v: float(str(dtype(v))), otypes=[float])(out)
+            return np.clip(out, lower, upper) + 0.0  # never -0
+        low, high = INT_RANGE[self.data_type]
+        ends = self.conversion.raw(np.array([lower, upper], float))
+        low = max(low, np.ceil(ends.min() - 1e-6))
+        high = min(high, np.floor(ends.max() + 1e-6))
+        if low > high:
+            raise JobError(f"{self.name}: no raw value lies between {lower:g} and {upper:g}")
+        out = self.conversion.phys(np.clip(np.rint(raw), low, high)) + 0.0
+        return np.vectorize(lambda v: float(f"{v:.12g}"), otypes=[float])(out)
+
+
+def read_a2l(path):
+    root = a2l_blocks(read_text(path))
+    module = next(inside(root, "MODULE"), root)  # the first one, as in the Calibration panel
+    conversions = {t[0]: Conversion(t) for _, t, _ in inside(module, "COMPU_METHOD") if t}
+    conversions["NO_COMPU_METHOD"] = Conversion(["", "", "IDENTICAL"])
+    layouts = {t[0]: (after(t, "FNC_VALUES", 2) or [None])[-1] for _, t, _ in inside(module, "RECORD_LAYOUT") if t}
+    epk = next((str(e[0]) for _, t, _ in inside(module, "MOD_PAR") for e in [after(t, "EPK")] if e), None)
+    out = {}
+    for _, tokens, children in inside(module, "CHARACTERISTIC"):
+        if len(tokens) >= 9:
+            c = Characteristic(tokens, children, conversions, layouts)
+            out[c.name] = c
+    if not out:
+        raise JobError(f"{path}: no CHARACTERISTIC found")
+    return out, epk
+
+
+# ───────────── DCM 2.0 text (the format the Calibration panel imports and exports) ─────────────
+
+DCM_KINDS = {"FESTWERT": "VALUE", "FESTWERTEBLOCK": "VAL_BLK", "KENNLINIE": "CURVE", "FESTKENNLINIE": "CURVE",
+             "GRUPPENKENNLINIE": "CURVE", "KENNFELD": "MAP", "FESTKENNFELD": "MAP", "GRUPPENKENNFELD": "MAP"}
+
+
+def read_dcm(path):
+    """{name: {"kind", "values", "x", "y"}}; a MAP's values are [x][y]. Verbal values are left out."""
+    lines = [line.strip() for line in read_text(path).splitlines()]
+    first = next((line for line in lines if line and not line.startswith("*")), "")
+    if not re.match(r"KONSERVIERUNG_FORMAT\s+2(\.0)?\s*$", first, re.I):
+        raise JobError(f"{path}: not a DCM 2.0 text file")
+    out, current = {}, None
+    for line in lines:
+        words = line.split()
+        if not words or line.startswith("*"):
+            continue
+        tag = words[0].upper()
+        if tag in DCM_KINDS and len(words) > 1:
+            if current:
+                raise JobError(f"{path}: {current['name']} has no END")
+            current = {"name": words[1], "kind": DCM_KINDS[tag], "sizes": [int(w) for w in words[2:] if w.isdigit()],
+                       "x": [], "y": [], "values": []}
+        elif current is None:
+            continue
+        elif tag == "END":
+            if current["values"]:  # a verbal value has none
+                out[current["name"]] = dcm_table(path, **current)
+            current = None
+        elif tag in ("ST/X", "ST/Y", "WERT"):
+            try:
+                current[{"ST/X": "x", "ST/Y": "y", "WERT": "values"}[tag]] += [float(w) for w in words[1:]]
+            except ValueError as exc:
+                raise JobError(f"{path}: {current['name']}: {exc}") from exc
+            if tag == "ST/Y" and current["sizes"] and len(current["values"]) != current["sizes"][0] * (len(current["y"]) - 1):
+                raise JobError(f"{path}: {current['name']}: the row before ST/Y {words[-1]} does not have {current['sizes'][0]} values")
+    if current:
+        raise JobError(f"{path}: {current['name']} has no END")
+    return out
+
+
+def dcm_table(path, name, kind, sizes, x, y, values):
+    if len(sizes) != {"VALUE": 0, "MAP": 2}.get(kind, 1):
+        raise JobError(f"{path}: {name}: its header does not give its size")
+    values, want = np.array(values, float), int(np.prod(sizes))
+    if values.size != want:
+        raise JobError(f"{path}: {name} has {values.size} values, its header says {want}")
+    for axis, points, size in zip(("ST/X", "ST/Y"), (x, y), sizes):
+        if points and len(points) != size:
+            raise JobError(f"{path}: {name} has {len(points)} {axis} points, its header says {size}")
+    if kind == "MAP":
+        if len(y) != sizes[1]:
+            raise JobError(f"{path}: {name} has {len(y)} ST/Y rows, its header says {sizes[1]}")
+        values = values.reshape(sizes[1], sizes[0]).T
+    return {"kind": kind, "values": values, "x": x, "y": y}
+
+
+def write_dcm(path, items, epk, comments):
+    """items: [(Characteristic, table)]; a table has "values", "x", "y" and optionally units of the axes."""
+    def quoted(s):
+        return '"' + " ".join(str(s).split()).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def numbers(tag, values):
+        values = [f"{v:.17g}" if float(f"{v:.12g}") != v else f"{v:.12g}" for v in values]
+        return [f"  {tag} " + " ".join(values[i:i + 6]) for i in range(0, len(values), 6)]
+
+    lines = ["KONSERVIERUNG_FORMAT 2.0"] + [f"* {c}" for c in comments]
+    if epk:
+        lines.append(f"EPK {quoted(epk)}")
+    for c, table in items:
+        v = np.asarray(table["values"], float)
+        head = {"VALUE": f"FESTWERT {c.name}", "VAL_BLK": f"FESTWERTEBLOCK {c.name} {v.size}",
+                "CURVE": f"KENNLINIE {c.name} {v.size}", "MAP": f"KENNFELD {c.name} {len(table['x'])} {len(table['y'])}"}[c.kind]
+        lines.append(head)
+        if c.unit:
+            lines.append(f"  EINHEIT_W {quoted(c.unit)}")
+        if c.kind in ("CURVE", "MAP"):
+            lines += numbers("ST/X", table["x"])
+        if c.kind == "MAP":
+            for j, y in enumerate(table["y"]):
+                lines += numbers("ST/Y", [y]) + numbers("WERT", v[:, j])
+        else:
+            lines += numbers("WERT", v.ravel())
+        lines.append("END")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# ───────────── recordings ─────────────
+
+NO_VALUE = {"", "-", "na", "n/a", "null", "none"}
+
+
+def read_csv(path, channels, time):
+    head, _, text = read_text(path).partition("\n")
+    delimiter = max(",;\t", key=head.count)
+    names = [n.strip() for n in next(csv.reader([head], delimiter=delimiter))]
+    time = time or names[0]
+    missing = [c for c in [time, *channels] if c not in names]
+    if missing:
+        raise JobError(f"{path}: no channel {', '.join(missing)}; it has {', '.join(names)}")
+    if delimiter != "," and re.search(r"\d,\d", text):
+        text = text.replace(",", ".")
+    rows = [row for row in text.splitlines() if row.strip()]
+    first = rows[0].split(delimiter)[names.index(time)].strip(' "') if rows else ""
+    skipped = 0 if re.match(r"[-+]?[\d.]", first) else 1  # a row with units
+    columns = [names.index(c) for c in [time, *channels]]
+    try:
+        data = np.loadtxt(rows[skipped:], delimiter=delimiter, usecols=columns, ndmin=2)
+    except ValueError:  # quoted numbers, empty cells or text
+        data = []
+        for k, row in enumerate(csv.reader(rows[skipped:], delimiter=delimiter), 2 + skipped):
+            cells = [row[c].strip() if c < len(row) else "" for c in columns]
+            try:
+                data.append([np.nan if c.lower() in NO_VALUE else float(c) for c in cells])
+            except ValueError as exc:
+                raise JobError(f"{path}, row {k}: {exc}") from exc
+        data = np.array(data, float).reshape(-1, len(columns))
+    if not len(data) or np.isnan(data[:, 0]).all():
+        raise JobError(f"{path}: {time} is not a number of seconds")
+    return {c: (data[:, 0], data[:, i + 1]) for i, c in enumerate(channels)}
+
+
+def read_pltx(path, channels, _time):
+    try:
+        import pltxfile
+    except ImportError as exc:
+        raise JobError("PLTX recordings need: pip install pltxfile") from exc
+    with pltxfile.open(str(path)) as f:
+        return {c: tuple(np.asarray(a, float) for a in f.read(c)) for c in channels}
+
+
+def read_mf4(path, channels, _time):
+    try:
+        from asammdf import MDF
+    except ImportError as exc:
+        raise JobError("MF4 recordings need: pip install asammdf") from exc
+    out = {}
+    with MDF(str(path)) as f:
+        for c in channels:
+            s = f.get(c)
+            out[c] = (np.asarray(s.timestamps, float), np.asarray(s.samples, float))
+    return out
+
+
+READERS = {".csv": read_csv, ".tsv": read_csv, ".txt": read_csv, ".pltx": read_pltx, ".mf4": read_mf4, ".mdf": read_mf4}
+
+
+def on_grid(t, v, grid, step, hold, max_gap):
+    """One channel at the grid times; NaN where the recording has a gap. A held signal may be logged only when it changes."""
+    good = np.isfinite(t) & np.isfinite(v)
+    t, v = t[good], v[good]
+    if len(t) == 0:
+        return np.full(len(grid), np.nan)
+    if np.any(np.diff(t) < 0):
+        raise JobError("time goes backwards")
+    spacing = float(np.median(np.diff(t))) if len(t) > 1 else step
+    limit = max_gap or max(3 * step, 5 * spacing)
+    i = np.clip(np.searchsorted(t, grid + 1e-9 * step, "right") - 1, 0, len(t) - 1)
+    j = np.minimum(i + 1, len(t) - 1)
+    if hold:
+        return np.where(grid < t[0] - step / 2, np.nan, v[i])
+    out = np.interp(grid, t, v)
+    if spacing < 0.75 * step:  # faster than the model's step: the mean of the samples around each step
+        k = np.floor((t - grid[0]) / step + 0.5 + 1e-6).astype(int)
+        here = (k >= 0) & (k < len(grid))
+        n = np.bincount(k[here], minlength=len(grid))
+        total = np.bincount(k[here], v[here], minlength=len(grid))
+        out = np.where(n > 0, total / np.maximum(n, 1), out)
+    near = np.minimum(np.abs(grid - t[i]), np.abs(grid - t[j]))
+    out[(t[j] - t[i] > limit) & (near > step / 2)] = np.nan
+    out[(grid < t[0] - step / 2) | (grid > t[-1] + step / 2)] = np.nan
+    return out
+
+
+def load_recording(path, job):
+    """The parts of a recording without gaps, the share of the time that could be used, and a sentence if that is not all.
+
+    A part is {"name", "file", "t", "u": {signal: v}, "m": {output: v}}."""
+    reader = READERS.get(Path(path).suffix.lower())
+    if reader is None:
+        raise JobError(f"{path}: unknown format; use CSV, PLTX or MF4")
+    used = [*job["signals"].values(), *job["compare"].values()]
+    channels = sorted({s["channel"] for s in used})
+    try:
+        data = reader(path, channels, job.get("time"))
+        empty = [c for c, (t, v) in data.items() if not (np.isfinite(t) & np.isfinite(v)).any()]
+        if empty:
+            raise JobError(f"no value of {', '.join(empty)}")
+        # The grid covers every channel, so that a channel that starts late or ends early shows up as missing.
+        timed = {s["channel"] for s in used if not s.get("hold")} or set(channels)
+        start = min(np.nanmin(data[c][0]) for c in timed)
+        end = max(np.nanmax(data[c][0]) for c in timed)
+        step = job["step_s"]
+        grid = start + step * np.arange(int(np.floor((end - start) / step + 1e-6)) + 1)
+        take = lambda s: on_grid(*data[s["channel"]], grid, step, s.get("hold", False), job.get("max_gap_s"))
+        u = {k: take(s) for k, s in job["signals"].items()}
+        m = {k: take(s) for k, s in job["compare"].items()}
+    except JobError as exc:
+        raise JobError(str(exc) if str(path) in str(exc) else f"{path}: {exc}") from exc
+    except Exception as exc:  # the readers of the packages have errors of their own
+        raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
+    good = np.all([np.isfinite(v) for v in u.values()], axis=0)
+    ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
+    parts, i, name = [], 0, Path(path).name
+    while i < len(grid):
+        if not good[i] or not ready[i]:
+            i += 1
+            continue
+        stop = i + int(np.argmin(good[i:])) if not good[i:].all() else len(grid)
+        if stop - i >= 10:
+            part = name if not parts else f"{name}#{len(parts) + 1}"
+            parts.append({"name": part, "file": name, "t": grid[i:stop],
+                          "u": {k: v[i:stop] for k, v in u.items()}, "m": {k: v[i:stop] for k, v in m.items()}})
+        i = stop
+    if not parts:
+        raise JobError(f"{path}: no stretch where all signals are present")
+    kept = sum(int(np.all([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
+    if kept > 0.98:
+        return parts, kept, None
+    named = [*((s["channel"], u[k]) for k, s in job["signals"].items()), *((s["channel"], m[k]) for k, s in job["compare"].items())]
+    holes = sorted(((float(np.mean(np.isnan(v))), c) for c, v in named), reverse=True)[:3]
+    return parts, kept, (f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; no value of "
+                         + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0))
+
+
+# ───────────── the calibration values a model reads ─────────────
+
+class Cal:
+    """What a model gets as `cal`. Axis 0 of every result is the candidate, axis 1 the recording (or the sample)."""
+
+    def __init__(self, tables, free=(), matrix=None, count=None, owner=None):
+        rows = 1 if matrix is None else len(matrix)
+        self.v = {n: np.repeat(np.asarray(t["values"], float)[None], rows, 0) for n, t in tables.items()}
+        for k, (name, index) in enumerate(free):
+            self.v[name][(slice(None), *index)] = matrix[:, k]
+        shared = {}  # tables with the same axis points share one lookup per step
+        axis = lambda points: shared.setdefault(tuple(points), np.asarray(points, float))
+        self.axes = {n: (axis(t["x"]), axis(t["y"])) for n, t in tables.items()}
+        self.recent = []
+        self.columns = 1  # how many recordings or samples the current call covers
+        self.rows = np.arange(rows)[:, None]
+        self.count, self.owner = count, owner
+
+    def _table(self, name, dimensions):
+        if name not in self.v:
+            raise JobError(f"the model reads {name}, which is in neither the start DCM nor the job")
+        if self.v[name].ndim - 1 != dimensions:
+            raise JobError(f"{name} has {self.v[name].ndim - 1} axes, the model reads it with {dimensions}")
+        return self.v[name]
+
+    def __getitem__(self, name):
+        v = self._table(name, 1)
+        if v.shape[1] != 1:
+            raise JobError(f"{name} has {v.shape[1]} values; read one with cal.block(name, index) or cal.curve(name, x)")
+        return v
+
+    def block(self, name, index):
+        return self._table(name, 1)[:, index:index + 1]
+
+    def _find(self, axis, x):
+        x = np.atleast_2d(x)
+        for a, b, found in self.recent:
+            if a is axis and np.array_equal(b, x):
+                return found
+        found = self._search(axis, x)
+        self.recent = [(axis, x.copy(), found), *self.recent[:3]]  # a copy: the model may change x afterwards
+        return found
+
+    @staticmethod
+    def _search(axis, x):
+        if len(axis) == 1:
+            return np.zeros(x.shape, int), np.zeros(x.shape)
+        i = np.clip(np.searchsorted(axis, x, "right") - 1, 0, len(axis) - 2)
+        return i, np.clip((x - axis[i]) / (axis[i + 1] - axis[i]), 0.0, 1.0)
+
+    def _saw(self, name, cells, weight):
+        """Adds the interpolation weights to the count of samples per recording and cell."""
+        flat = self.count.setdefault(name, np.zeros((self.owner[1], self.v[name][0].size)))
+        cells, weight = np.broadcast_to(cells[0], self.columns), np.broadcast_to(weight[0], self.columns)
+        np.add.at(flat, (self.owner[0][:self.columns], cells), weight)
+
+    def curve(self, name, x):
+        """Linear interpolation, held at the ends."""
+        v = self._table(name, 1)
+        i, w = self._find(self.axes[name][0], x)
+        j = np.minimum(i + 1, v.shape[1] - 1)
+        if self.count is not None:
+            self._saw(name, i, 1 - w)
+            self._saw(name, j, w)
+        if len(i) == 1:  # the same for every candidate
+            low = v.take(i[0], 1)
+            return low + (v.take(j[0], 1) - low) * w
+        return v[self.rows, i] * (1 - w) + v[self.rows, j] * w
+
+    def map(self, name, x, y):
+        """Bilinear interpolation, held at the edges."""
+        v = self._table(name, 2)
+        (i, w), (j, z) = self._find(self.axes[name][0], x), self._find(self.axes[name][1], y)
+        i1, j1 = np.minimum(i + 1, v.shape[1] - 1), np.minimum(j + 1, v.shape[2] - 1)
+        if self.count is not None:
+            for a, b, weight in ((i, j, (1 - w) * (1 - z)), (i1, j, w * (1 - z)), (i, j1, (1 - w) * z), (i1, j1, w * z)):
+                self._saw(name, a * v.shape[2] + b, weight)
+        r = self.rows
+        return (v[r, i, j] * (1 - w) + v[r, i1, j] * w) * (1 - z) + (v[r, i, j1] * (1 - w) + v[r, i1, j1] * w) * z
+
+
+def load_model(path):
+    spec = importlib.util.spec_from_file_location("calfit_model", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(module)
+    if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
+        raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
+    return module
+
+
+class Batch:
+    """Recording parts side by side, longest first, so a model with a state runs over all of them at once."""
+
+    def __init__(self, parts, model, job):
+        self.dynamic = not hasattr(model, "predict")
+        self.model, self.dt = model, job["step_s"]
+        self.outputs = list(job["compare"])
+        self.tolerance = np.array([job["compare"][o]["tolerance"] for o in self.outputs])
+        self.parts = sorted(parts, key=lambda p: -len(p["t"])) if self.dynamic else list(parts)
+        self.lengths = np.array([len(p["t"]) for p in self.parts])
+        files = sorted({p["file"] for p in self.parts})
+        part_owner = np.array([files.index(p["file"]) for p in self.parts])
+        if self.dynamic:
+            longest = self.lengths[0]
+            pad = lambda key, k: np.stack([np.pad(p[key][k], (0, longest - len(p["t"])), "edge") for p in self.parts], 1)
+            self.u = {k: pad("u", k) for k in job["signals"]}
+            self.m = np.stack([pad("m", o) for o in self.outputs])            # output, time, part
+            self.owner = (part_owner, len(files))
+        else:
+            self.u = {k: np.concatenate([p["u"][k] for p in self.parts]) for k in job["signals"]}
+            self.m = np.stack([np.concatenate([p["m"][o] for p in self.parts]) for o in self.outputs])
+            self.owner = (np.repeat(part_owner, self.lengths), len(files))
+        self.samples = int(self.lengths.sum())
+        for v in [*self.u.values(), self.m]:
+            v.flags.writeable = False  # a model that changes its inputs in place gets an error, not changed recordings
+
+    def _call(self, function, *args):
+        try:
+            return function(*args)
+        except JobError:
+            raise
+        except Exception as exc:
+            raise JobError(f"the model failed in {function.__name__}: {type(exc).__name__}: {exc}") from exc
+
+    def _checked(self, y, rows, columns):
+        try:
+            return np.stack([np.broadcast_to(y[o], (rows, columns)) for o in self.outputs])
+        except KeyError as exc:
+            raise JobError(f"the model does not return {exc}") from exc
+        except ValueError as exc:
+            raise JobError(f"the model returns a wrong shape ({exc}); use only elementwise numpy operations") from exc
+
+    def run(self, cal):
+        """Yields (outputs[output, candidate, column], measured[output, column], where)."""
+        rows = len(cal.rows)
+        with np.errstate(all="ignore"):
+            if not self.dynamic:
+                size = max(1000, 2_000_000 // rows)
+                owner = cal.owner
+                for a in range(0, self.samples, size):
+                    u = {k: v[None, a:a + size] for k, v in self.u.items()}
+                    if owner:
+                        cal.owner = (owner[0][a:a + size], owner[1])
+                    m = self.m[:, a:a + size]
+                    cal.columns = m.shape[1]
+                    yield self._checked(self._call(self.model.predict, u, cal), rows, m.shape[1]), m, a
+                return
+            first = {o: self.m[i, 0][None] for i, o in enumerate(self.outputs)}
+            cal.columns = len(self.parts)
+            state = self._call(self.model.start, {k: v[0][None] for k, v in self.u.items()}, first, cal)
+            state = {k: np.broadcast_to(np.asarray(v, float), (rows, len(self.parts))) for k, v in state.items()}
+            alive = len(self.parts)
+            for t in range(self.lengths[0]):
+                while self.lengths[alive - 1] <= t:
+                    alive -= 1
+                    state = {k: v[:, :alive] for k, v in state.items()}
+                u = {k: v[t, :alive][None] for k, v in self.u.items()}
+                cal.columns = alive
+                state, y = self._call(self.model.step, u, state, cal, self.dt)
+                yield self._checked(y, rows, alive), self.m[:, t, :alive], t
+
+    def errors(self, cal):
+        """Sum of squared errors in tolerances, per candidate; a run that blows up counts as infinite."""
+        total = 0.0
+        for y, m, _ in self.run(cal):
+            r = (y - m[:, None]) / self.tolerance[:, None, None]
+            total = total + np.where(np.isnan(m)[:, None], 0.0, r * r).sum((0, 2))
+        return np.where(np.isfinite(total), total, np.inf)
+
+    def block(self, at, columns):
+        """Which quarter of which recording the given samples are in."""
+        if self.dynamic:
+            return 4 * self.owner[0][:columns] + 4 * at // self.lengths[:columns]
+        within = np.concatenate([4 * np.arange(n) // n for n in self.lengths])
+        return (4 * self.owner[0] + within)[at:at + columns]
+
+    def normal(self, tables, free, p, lower, upper, blocks=None):
+        """Gauss-Newton matrix and gradient from finite differences, all parameters in one run.
+
+        `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording."""
+        n = len(free)
+        h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1e3 * np.maximum(np.abs(p), 1e-3 * (upper - lower))))
+        h = np.where(p + h > upper, -h, h)
+        cal = Cal(tables, free, np.vstack([p, p + np.diag(h)]))
+        H, g, total, held = np.zeros((n, n)), np.zeros(n), 0.0, []
+
+        def flush():
+            nonlocal H, g
+            if held:
+                J, r = np.concatenate([a for a, _ in held], 1), np.concatenate([b for _, b in held])
+                H += J @ J.T
+                g += J @ r
+                held.clear()
+
+        for y, m, at in self.run(cal):
+            ok = ~np.isnan(m)
+            r = np.where(ok, (y[:, 0] - m) / self.tolerance[:, None], 0.0)
+            J = np.where(ok[:, None], (y[:, 1:] - y[:, :1]) / self.tolerance[:, None, None], 0.0) / h[None, :, None]
+            total += float((r * r).sum())
+            if blocks is not None:
+                np.add.at(blocks, self.block(at, m.shape[1]), np.einsum("onk,ok->kn", J, r))
+            held.append((J.transpose(1, 0, 2).reshape(n, -1), r.ravel()))
+            if len(held) >= 64:
+                flush()
+        flush()
+        return H, g, total
+
+    def predict(self, cal):
+        """{part name: {output: values}} for the first candidate."""
+        out = np.full(self.m.shape, np.nan)
+        for y, m, at in self.run(cal):
+            if self.dynamic:
+                out[:, at, :m.shape[1]] = y[:, 0]
+            else:
+                out[:, at:at + m.shape[1]] = y[:, 0]
+        result, begin = {}, 0
+        for k, part in enumerate(self.parts):
+            n = self.lengths[k]
+            block = out[:, :n, k] if self.dynamic else out[:, begin:begin + n]
+            begin += n
+            result[part["name"]] = dict(zip(self.outputs, block))
+        return result
+
+
+# ───────────── the fit ─────────────
+
+def bounded_step(H, g, damping, moves, low, high, again):
+    """The damped Gauss-Newton step inside the limits. `again`: when a value stops at its limit, solve the others anew."""
+    step, moves = np.zeros(len(g)), moves.copy()
+    scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
+    A, b = H / np.outer(scale, scale) + damping * np.eye(len(g)), -g / scale
+    while moves.any():
+        rest = b[moves] - A[np.ix_(moves, ~moves)] @ (step * scale)[~moves]
+        step[moves] = np.linalg.lstsq(A[np.ix_(moves, moves)], rest, rcond=None)[0] / scale[moves]
+        crossed = moves & ((step < low) | (step > high))
+        if not again or not crossed.any():
+            break
+        step[crossed] = np.clip(step, low, high)[crossed]
+        moves &= ~crossed
+    return np.clip(step, low, high)
+
+
+def fit(batch, tables, free, start, lower, upper, log=None):
+    """Levenberg-Marquardt inside the limits. Returns the values, and whether the search came to an end."""
+    p, damping, small = start.copy(), 1e-2, 0
+    best = float(batch.errors(Cal(tables, free, p[None]))[0])
+    if not np.isfinite(best):
+        raise JobError("the model gives no finite result with the start values")
+    for iteration in range(MAX_ITERATIONS):
+        H, g, _ = batch.normal(tables, free, p, lower, upper)
+        if not np.isfinite(H).all():
+            raise JobError("the model became unstable during the fit; tighten min and max")
+        # Judged by itself, over its whole range: a value that starts at 0 next to a much stronger one still has to move.
+        moves = (np.diag(H) * (upper - lower) ** 2 > 1e-12 * batch.samples) & ~((p <= lower) & (g > 0)) & ~((p >= upper) & (g < 0))
+        if not moves.any():
+            return p, True
+        improved, before, last = False, best, p
+        for _ in range(3):
+            tries = damping * np.array([0.03, 1.0, 30.0, 1000.0])
+            tries = np.concatenate([tries, tries])  # neither way of meeting a limit is always the better one
+            candidates = np.stack([p + bounded_step(H, g, d, moves, lower - p, upper - p, k >= len(tries) // 2)
+                                   for k, d in enumerate(tries)])
+            errors = batch.errors(Cal(tables, free, candidates))
+            k = int(np.argmin(errors))
+            if errors[k] < best:
+                p, best, damping, improved = candidates[k], float(errors[k]), max(tries[k], 1e-9), True
+                break
+            damping *= 1000
+        if improved:  # where the model is far from linear in its values the step is too short: try going further
+            further = np.clip(p + np.outer([0.5, 1, 2, 4, 8, 16, 32], p - last), lower, upper)
+            errors = batch.errors(Cal(tables, free, further))
+            k = int(np.argmin(errors))
+            if errors[k] < best:
+                p, best = further[k], float(errors[k])
+            small = small + 1 if best > before * (1 - 1e-3) else 0
+        if log:
+            log(f"  step {iteration + 1}: error {np.sqrt(best / batch.samples / len(batch.outputs)):.4f} tolerances (rms)")
+        if not improved or small >= 2:
+            return p, True
+    return p, False
+
+
+# ───────────── the job ─────────────
+
+class Job:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.dir = self.path.parent
+        try:
+            j = json.loads(read_text(self.path))
+        except (OSError, ValueError) as exc:
+            raise JobError(f"{path}: cannot read ({exc})") from exc
+        known = {"a2l", "start", "model", "recordings", "check", "step_s", "time", "max_gap_s", "signals", "compare", "fit", "out"}
+        if set(j) - known:
+            raise JobError(f"{path}: unknown keys {', '.join(sorted(set(j) - known))}")
+        for key in ("a2l", "model", "recordings", "step_s", "signals", "compare", "fit"):
+            if not j.get(key):
+                raise JobError(f"{path}: {key} is missing")
+        j["signals"] = {k: {"channel": s} if isinstance(s, str) else s for k, s in j["signals"].items()}
+        j["compare"] = {k: dict(s) for k, s in j["compare"].items()}
+        for name, s in j["compare"].items():
+            if not s.get("channel") or not s.get("tolerance", 0) > 0:
+                raise JobError(f"{path}: compare.{name} needs a channel and a tolerance above 0")
+            s.setdefault("unit", "")
+        self.j = j
+        self.out = self.dir / j.get("out", "calibration")
+        self.model_path = self.dir / j["model"]
+        self.a2l, self.epk = read_a2l(self.dir / j["a2l"])
+        self.tables = read_dcm(self.dir / j["start"]) if j.get("start") else {}
+        self.items = [{"name": f} if isinstance(f, str) else f for f in j["fit"]]
+        self.limits, self.notes = {}, []
+        self.old_values = False  # whether any start value comes from the ECU's DCM file
+        for item in self.items:
+            self._item(item)
+        self._recordings()
+
+    def _item(self, item):
+        name = item["name"]
+        c = self.a2l.get(name)
+        if c is None:
+            raise JobError(f"{name}: not in the A2L")
+        if c.conversion.c is not None and not c.lower < c.upper and "min" in item and "max" in item:
+            c.lower, c.upper = item["min"], item["max"]  # the A2L gives no limits: the job's are the only ones
+        why = c.why_not()
+        if why:
+            raise JobError(f"{name}: {why}")
+        if "start" in item:
+            x, y = item.get("x", []), item.get("y", [])
+            shape = {"VALUE": (1,), "VAL_BLK": (np.size(item["start"]),), "CURVE": (len(x),), "MAP": (len(x), len(y))}[c.kind]
+            values = np.asarray(item["start"], float)
+            if values.size not in (1, int(np.prod(shape))) or 0 in shape:
+                raise JobError(f"{name}: start has {values.size} values, x and y ask for {shape}")
+            values = np.full(shape, values.item()) if values.size == 1 else values.reshape(shape)
+            self.tables[name] = {"kind": c.kind, "values": values, "x": x, "y": y}
+        else:
+            self.old_values = True
+        table = self.tables.get(name)
+        if table is None:
+            raise JobError(f"{name}: not in the start DCM; export it from the Calibration panel, or give start (and x, y) in the job")
+        if table["kind"] != c.kind:
+            raise JobError(f"{name}: {c.kind} in the A2L, {table['kind']} in the start DCM")
+        for axis, need in (("x", c.kind in ("CURVE", "MAP")), ("y", c.kind == "MAP")):
+            if need and (not len(table[axis]) or np.any(np.diff(table[axis]) <= 0)):
+                raise JobError(f"{name}: its {axis} axis points are missing or not rising")
+        for axis, most in zip(("x", "y"), c.axis_points):
+            if len(table[axis]) > most:
+                raise JobError(f"{name}: {len(table[axis])} {axis} axis points, the A2L allows {most}; are x and y swapped?")
+        lower, upper = max(c.lower, item.get("min", -np.inf)), min(c.upper, item.get("max", np.inf))
+        if not lower < upper:
+            raise JobError(f"{name}: min and max leave no room inside the A2L limits {c.lower:g} to {c.upper:g}")
+        if np.any(table["values"] < lower) or np.any(table["values"] > upper):
+            self.notes.append(f"{name}: the start value is outside {lower:g} to {upper:g}; the fit starts at the limit")
+        self.limits[name] = (lower, upper)
+
+    def _files(self, patterns):
+        patterns = [patterns] if isinstance(patterns, str) else patterns
+        out = []
+        for pattern in patterns:
+            hits = sorted(glob.glob(str(self.dir / pattern), recursive=True))
+            if not hits:
+                raise JobError(f"no recording matches {pattern}")
+            out += hits
+        return sorted(set(out))
+
+    def _recordings(self):
+        files = self._files(self.j["recordings"])
+        if not self.j.get("check"):
+            count = max(1, round(0.2 * len(files)))
+            pick = [Path(f).relative_to(self.dir).as_posix() if Path(f).is_relative_to(self.dir) else f
+                    for f in sorted(random.sample(files, count))]
+            raise JobError(f"check is missing. Pick the recordings to hold out and write them in the job; a random pick: {json.dumps(pick)}")
+        self.check_files = self._files(self.j["check"])
+        self.fit_files = [f for f in files if f not in self.check_files]
+        if len(self.fit_files) < 2:
+            raise JobError("needs at least two recordings to fit and one to check; a recording is never split between them")
+        names = [Path(f).name for f in self.fit_files + self.check_files]
+        if len(set(names)) != len(names):
+            raise JobError("two recordings have the same file name")
+        self.hash, owner = {}, {}
+        for f in self.fit_files + self.check_files:
+            self.hash[f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
+            if self.hash[f] in owner:
+                raise JobError(f"{Path(f).name} and {Path(owner[self.hash[f]]).name} are the same recording")
+            owner[self.hash[f]] = f
+
+    def digest(self):
+        """Changes when anything the fit depends on changes: job, model and its helper files, A2L, start DCM, recordings."""
+        h = hashlib.sha256()
+        for f in [self.path, *sorted(self.model_path.parent.glob("*.py")), self.dir / self.j["a2l"],
+                  *([self.dir / self.j["start"]] if self.j.get("start") else [])]:
+            h.update(hashlib.sha256(Path(f).read_bytes()).digest())
+        for files in (self.fit_files, self.check_files):
+            h.update("".join(sorted(self.hash[f] for f in files)).encode() + b"|")
+        return h.hexdigest()
+
+    def load(self, files):
+        """The parts of these recordings, notes about lost time, and the share of the time that could be used."""
+        parts, notes, shares = [], [], []
+        for f in files:
+            more, share, note = load_recording(f, self.j)
+            parts += more
+            shares.append(share)
+            notes += [note] if note else []
+        return parts, notes, min(shares)
+
+    def looks(self):
+        """{hash of a held-out recording: the versions that were scored on it}"""
+        path = self.out / "looks.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def with_values(self, values):
+        """The start tables with the fitted ones replaced."""
+        return {n: {**t, "values": np.asarray(values.get(n, t["values"]), float)} for n, t in self.tables.items()}
+
+    def start_vector(self, free):
+        limits = [self.limits[n] for n, _ in free]
+        lower, upper = np.array([a for a, _ in limits], float), np.array([b for _, b in limits], float)
+        start = np.array([self.tables[n]["values"][i] for n, i in free], float)
+        return np.clip(start, lower, upper), lower, upper
+
+    def clear(self):
+        """Removes the results of an earlier check, so that they are never taken for the current ones."""
+        for old in ("calibration.dcm", "calibration-rejected.dcm", "report.md", "result.json"):
+            (self.out / old).unlink(missing_ok=True)
+
+
+def standard_errors(batch, tables, free, p, lower, upper):
+    """How well the data pins each value. Samples a second apart say almost the same thing, so counting samples would
+    make every value look certain. The larger of two estimates: every recording, or every quarter of one, as one observation."""
+    recordings = batch.owner[1]
+    quarters = np.zeros((4 * recordings, len(free)))
+    H, _, _ = batch.normal(tables, free, p, lower, upper, quarters)
+    scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
+    size, direction = np.linalg.eigh(H / np.outer(scale, scale))
+    sure = size > 1e-9 * size.max()
+    inverse = direction[:, sure] / size[sure] @ direction[:, sure].T
+    spread = lambda blocks: np.sqrt((((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)) / scale
+    sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
+    # A direction the data does not see at all, such as two values that only act as a sum, leaves its values free.
+    free_to_move = (direction[:, ~sure] ** 2).sum(1) > 1e-3
+    return np.where(free_to_move, upper - lower, sigma)
+
+
+def coverage(batch, tables):
+    """{table: (samples per cell, recordings per cell)} seen by the table lookups."""
+    count = {}
+    batch.errors(Cal(tables, count=count, owner=batch.owner))
+    return {n: (c.sum(0), (c >= 1).sum(0)) for n, c in count.items()}
+
+
+def free_cells(job, batch, tables):
+    """The parameters to fit, and the table cells left at their start value for want of data."""
+    seen = coverage(batch, tables)
+    recordings = min(MIN_CELL_RECORDINGS, batch.owner[1])
+    free, kept = [], {}
+    for item in job.items:
+        name = item["name"]
+        shape = job.tables[name]["values"].shape
+        for k, index in enumerate(np.ndindex(shape)):
+            samples, files = (seen[name][0][k], seen[name][1][k]) if name in seen else (np.inf, np.inf)
+            tabled = job.a2l[name].kind in ("CURVE", "MAP")
+            if tabled and (samples < MIN_CELL_SAMPLES or files < recordings):
+                kept.setdefault(name, []).append(list(index))
+            else:
+                free.append((name, index))
+    if not free:
+        raise JobError("the recordings reach no cell of the tables to fit")
+    return free, kept
+
+
+_worker = {}
+
+
+def _load_worker(path):
+    job = Job(path)
+    _worker.update(job=job, model=load_model(job.model_path))
+    _worker["parts"], _worker["notes"], _ = job.load(job.fit_files)
+
+
+def _fit_part(args):
+    """Fits on the fit recordings, less the ones of `leave_out`, and predicts those."""
+    leave_out, talk = args
+    job, model = _worker["job"], _worker["model"]
+    use = [p for p in _worker["parts"] if p["file"] not in leave_out]
+    batch = Batch(use, model, job.j)
+    free, kept = free_cells(job, batch, job.tables)
+    start, lower, upper = job.start_vector(free)
+    log = (lambda s: print(s, flush=True)) if talk else None
+    values = {i["name"]: job.tables[i["name"]]["values"].copy() for i in job.items}
+    for attempt in range(3):
+        p, ended = fit(batch, job.tables, free, start, lower, upper, log)
+        for (name, index), v in zip(free, p):
+            values[name][index] = v
+        # A table over something the model computes may be reached at other places than with the start values.
+        now, _ = free_cells(job, batch, job.with_values(values))
+        gained = [cell for cell in now if cell not in set(free)]
+        if not gained or attempt == 2:
+            break
+        kept = {n: [c for c in cells if (n, tuple(c)) not in set(gained)] for n, cells in kept.items()}
+        more, more_lower, more_upper = job.start_vector(gained)
+        free, start = free + gained, np.concatenate([p, more])
+        lower, upper = np.concatenate([lower, more_lower]), np.concatenate([upper, more_upper])
+    values = {n: job.a2l[n].stored(v, *job.limits[n]) for n, v in values.items()}
+    for name, cells in kept.items():  # a kept cell stays exactly as it was
+        for index in map(tuple, cells):
+            values[name][index] = v = job.tables[name]["values"][index]
+            if not leave_out and not job.a2l[name].lower <= v <= job.a2l[name].upper:
+                raise JobError(f"{name}, cell {list(index)}: too little data to fit it, and its start value {v:g} is outside the A2L limits")
+    tables = job.with_values(values)
+    if leave_out:
+        rest = Batch([q for q in _worker["parts"] if q["file"] in leave_out], model, job.j)
+        return {"values": values, "predicted": rest.predict(Cal(tables)), "free": free}
+    predicted = batch.predict(Cal(tables))
+    sigma = standard_errors(batch, job.tables, free, p, lower, upper)
+    return {"values": values, "kept": kept, "free": free, "sigma": sigma, "ended": ended, "predicted": predicted}
+
+
+# ───────────── scores ─────────────
+
+def score(parts, predicted, compare):
+    """Per output: mse, bias, worst error with its place in the recording's own time, share inside the tolerance.
+
+    "no_number" counts the measured samples for which the model gave none; they are in no other figure."""
+    out = {}
+    for o, s in compare.items():
+        measured = np.concatenate([p["m"][o] for p in parts])
+        e = np.concatenate([predicted[p["name"]][o] for p in parts]) - measured
+        where = np.concatenate([np.full(len(p["t"]), k) for k, p in enumerate(parts)])
+        t = np.concatenate([p["t"] for p in parts])
+        if not np.isfinite(measured).any():
+            raise JobError(f"no measured {o} in {', '.join(p['name'] for p in parts)}")
+        ok, lost = np.isfinite(e), np.isfinite(measured) & ~np.isfinite(e)
+        k = int(np.argmax(lost)) if lost.any() else int(np.argmax(np.where(ok, np.abs(e), -1)))
+        good = e[ok] if ok.any() else np.array([np.inf])
+        out[o] = {"mse": float(np.mean(good ** 2)), "bias": float(good.mean()), "worst": float(np.abs(good).max()),
+                  "worst_in": parts[where[k]]["file"], "worst_at_s": float(t[k]), "samples": int(ok.sum()), "no_number": int(lost.sum()),
+                  "inside": float((np.abs(good) <= s["tolerance"]).sum() / (ok | lost).sum())}
+    return out
+
+
+def overall(scores, compare):
+    """One number: mean squared error in tolerances, every output counting the same."""
+    return float(np.mean([scores[o]["mse"] / compare[o]["tolerance"] ** 2 for o in compare]))
+
+
+def weak_ranges(parts, predicted, job):
+    """Input ranges where the cross-validated error is above the tolerance, or where there is little data."""
+    out = []
+    for signal in job["signals"]:
+        u = np.concatenate([p["u"][signal] for p in parts])
+        low, high = u.min(), u.max()
+        if not low < high:
+            continue
+        edges = np.linspace(low, high, 6)
+        k = np.clip(np.searchsorted(edges, u, "right") - 1, 0, 4)
+        for b in range(5):
+            share = float(np.mean(k == b))
+            row = {"signal": signal, "from": float(edges[b]), "to": float(edges[b + 1]), "share": share, "rmse": {}}
+            if share > 0:
+                for o, s in job["compare"].items():
+                    e = np.concatenate([predicted[p["name"]][o] - p["m"][o] for p in parts])[k == b]
+                    e = e[np.isfinite(e)]
+                    rmse = float(np.sqrt(np.mean(e ** 2))) if len(e) else 0.0
+                    if rmse > s["tolerance"]:
+                        row["rmse"][o] = rmse
+            if row["rmse"] or share < 0.01:
+                out.append(row)
+    return out
+
+
+# ───────────── the two commands ─────────────
+
+def command_fit(args):
+    job = Job(args.job)
+    folds = min(FOLDS, len(job.fit_files))
+    order = [Path(f).name for f in job.fit_files]
+    random.Random(len(order)).shuffle(order)
+    groups = [] if args.quick else [set(order[k::folds]) for k in range(folds)]
+    print(f"{len(job.fit_files)} recordings to fit, {len(job.check_files)} held out (not used now): "
+          + ", ".join(Path(f).name for f in job.check_files), flush=True)
+    looks = job.looks()
+    job.notes += [f"{Path(f).name} was held out and scored before, and is now used for the fit" for f in job.fit_files if job.hash[f] in looks]
+    job.clear()
+    tasks = [(set(), True)] + [(g, False) for g in groups]
+    with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(str(job.path),)) as pool:
+        _load_worker(str(job.path))
+        whole, *parts = list(pool.map(_fit_part, tasks))
+    if not whole["ended"]:
+        job.notes.append(f"The search stopped after {MAX_ITERATIONS} steps while the error was still falling. "
+                         "Start closer, or fix values that trade off against each other.")
+    job.notes += _worker["notes"]
+    for note in job.notes:
+        print(f"note: {note}")
+    compare, all_parts = job.j["compare"], _worker["parts"]
+    today = Batch(all_parts, _worker["model"], job.j).predict(Cal(job.tables))
+    result = {"digest": job.digest(), "old_values": job.old_values, "fit_recordings": order, "quick": args.quick, "notes": job.notes,
+              "check_recordings": [Path(f).name for f in job.check_files],
+              "seconds": float(sum(len(p["t"]) for p in all_parts) * job.j["step_s"]),
+              "today": score(all_parts, today, compare), "fit": score(all_parts, whole["predicted"], compare),
+              "range": {s: [float(min(p["u"][s].min() for p in all_parts)), float(max(p["u"][s].max() for p in all_parts))]
+                        for s in job.j["signals"]}, "values": {}}
+    if parts:
+        crossed = {k: v for part in parts for k, v in part["predicted"].items()}
+        result["cross"] = score(all_parts, crossed, compare)
+        result["weak_ranges"] = weak_ranges(all_parts, crossed, job.j)
+    sigma = {(n, tuple(i)): s for (n, i), s in zip(whole["free"], whole["sigma"])}
+    for item in job.items:
+        name = item["name"]
+        v, before = whole["values"][name], job.tables[name]["values"]
+        lower, upper = job.limits[name]
+        kept = {tuple(c) for c in whole["kept"].get(name, [])}
+        moves = np.zeros(v.shape)
+        flags = np.full(v.shape, "", dtype=object)
+        size = max(float(np.mean(np.abs(v))), 1e-300)
+        ends = job.a2l[name].stored([lower, upper], lower, upper)
+        for index in np.ndindex(v.shape):
+            if index in kept:
+                flags[index] = "kept"
+                continue
+            crossed_in = [p for p in parts if (name, index) in p["free"]]
+            spread = [abs(p["values"][name][index] - v[index]) for p in crossed_in]
+            moves[index] = min(max([2 * sigma[(name, index)], *spread]), upper - lower)
+            if len(crossed_in) < len(parts):
+                flags[index] = "not cross-checked"
+            if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
+                flags[index] = "unsettled"
+            if min(v[index] - ends[0], ends[1] - v[index]) <= 1e-9 * (upper - lower):
+                flags[index] = "at limit"
+        result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
+    job.out.mkdir(parents=True, exist_ok=True)
+    (job.out / "fit.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print_scores("today's values, fit recordings", result["today"], compare)
+    print_scores("fitted, the same recordings", result["fit"], compare)
+    if parts:
+        print_scores("fitted, cross-validated (each recording predicted without it)", result["cross"], compare)
+    for name, flags in flag_counts(result).items():
+        print(f"{name}: " + ", ".join(f"{n} {flag}" for flag, n in flags.items()) + f" of {np.size(result['values'][name]['value'])}")
+    print(f"wrote {job.out / 'fit.json'}")
+    return 0
+
+
+def flag_counts(result):
+    """{characteristic: {flag: number of values}}, only the ones with flags."""
+    out = {}
+    for name, v in result["values"].items():
+        for flag in np.asarray(v["flag"], object).ravel():
+            if flag:
+                counts = out.setdefault(name, {})
+                counts[flag] = counts.get(flag, 0) + 1
+    return out
+
+
+def print_scores(title, scores, compare):
+    print(title)
+    for o, s in scores.items():
+        unit = compare[o]["unit"]
+        if s["no_number"]:
+            print(f"  {o:<20} NO RESULT for {s['no_number']} samples, first in {s['worst_in']} at {s['worst_at_s']:.10g} s")
+            continue
+        print(f"  {o:<20} mse {s['mse']:<10.4g} rmse {np.sqrt(s['mse']):<8.4g} worst {s['worst']:.4g} {unit} ({s['worst_in']} at {s['worst_at_s']:.10g} s)"
+              f"  inside {compare[o]['tolerance']:g} {unit}: {100 * s['inside']:.0f}%")
+
+
+def command_check(args):
+    job = Job(args.job)
+    try:
+        result = json.loads((job.out / "fit.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise JobError(f"no fit in {job.out}; run fit first") from exc
+    if result["digest"] != job.digest():
+        raise JobError("the job, the model, the A2L, the start DCM or the recordings changed since the fit; run fit again")
+    if result["quick"]:
+        raise JobError("the last fit was --quick, without cross-validation; run fit without it first")
+    parts, notes, share = job.load(job.check_files)
+    if share < 0.5:
+        raise JobError("too little of a held-out recording can be used for a fair score. " + "; ".join(notes))
+    result["notes"] += notes
+    job.clear()
+    looks = job.looks()
+    for f in job.check_files:
+        seen = looks.setdefault(job.hash[f], [])
+        if result["digest"] not in seen:
+            seen.append(result["digest"])
+    (job.out / "looks.json").write_text(json.dumps(looks, indent=1), encoding="utf-8")
+    result["looks"] = max(len(looks[job.hash[f]]) for f in job.check_files)
+
+    compare = job.j["compare"]
+    batch = Batch(parts, load_model(job.model_path), job.j)
+    fitted = {n: v["value"] for n, v in result["values"].items()}
+    before, now = batch.predict(Cal(job.tables)), batch.predict(Cal(job.with_values(fitted)))
+    result["check_today"], result["check"] = score(parts, before, compare), score(parts, now, compare)
+    result["recordings"] = []
+    for p in parts:
+        outside = {s: float(np.mean((p["u"][s] < lo) | (p["u"][s] > hi))) for s, (lo, hi) in result["range"].items()}
+        result["recordings"].append({"name": p["name"], "seconds": float(len(p["t"]) * job.j["step_s"]), "scores": score([p], now, compare),
+                                     "outside": {s: v for s, v in outside.items() if v > 0}})
+    failed = []
+    if overall(result["check"], compare) >= overall(result["check_today"], compare):
+        failed.append("the fitted values are not better than the start values on the held-out recordings")
+    for o, s in compare.items():
+        now_o = result["check"][o]
+        if now_o["no_number"]:
+            failed.append(f"the model gives no number for {o} in {now_o['no_number']} samples, first in {now_o['worst_in']} at {now_o['worst_at_s']:.10g} s")
+        if "max_error" in s and result["check"][o]["worst"] > s["max_error"]:
+            failed.append(f"{o} is off by {result['check'][o]['worst']:.3g} {s['unit']} at worst, the limit is {s['max_error']:g}")
+    result["failed"] = failed
+    result["worse"] = [o for o in compare if result["check"][o]["mse"] > result["check_today"][o]["mse"]]
+    name = "calibration-rejected.dcm" if failed else "calibration.dcm"
+    comments = [f"Fitted to {len(result['fit_recordings'])} bench recordings with Plotune bench-calibration; see report.md"]
+    comments += [f"REJECTED: {f}" for f in failed]
+    items = [(job.a2l[n], {**job.tables[n], "values": v}) for n, v in fitted.items()]
+    write_dcm(job.out / name, items, job.epk, comments)
+    folder = job.out / "check"
+    folder.mkdir(exist_ok=True)
+    for old in folder.glob("*.csv"):
+        old.unlink()
+    for p in parts:
+        columns = {"time": p["t"], **p["u"]}
+        for o in compare:
+            columns.update({f"{o}.measured": p["m"][o], f"{o}.fitted": now[p["name"]][o], f"{o}.start_values": before[p["name"]][o]})
+        part = p["name"][len(p["file"]):].replace("#", "-part")
+        np.savetxt(folder / f"{Path(p['file']).stem}{part}.csv", np.stack(list(columns.values()), 1), delimiter=",",
+                   header=",".join(columns), comments="", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
+    (job.out / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    (job.out / "report.md").write_text(report(job, result, name), encoding="utf-8")
+    print_scores("start values, held-out recordings", result["check_today"], compare)
+    print_scores("fitted, held-out recordings", result["check"], compare)
+    print(verdict(job, result))
+    print(f"wrote {job.out / name} and {job.out / 'report.md'}")
+    return 1 if failed else 0
+
+
+# ───────────── the report ─────────────
+
+def percent(share):
+    return "<0.1%" if 0 < share < 0.001 else f"{100 * share:.1f}%"
+
+
+def verdict(job, r):
+    compare = job.j["compare"]
+    if r["failed"]:
+        return "REJECTED: " + "; ".join(r["failed"]) + "."
+    text = ["ACCEPTED: better than the start values on recordings the fit never used.",
+            "Inside the tolerance: " + ", ".join(f"{o} {100 * r['check'][o]['inside']:.0f}%" for o in compare) + "."]
+    if r["worse"]:
+        text.append(f"WORSE than the start values: {', '.join(r['worse'])}.")
+    if not r["old_values"]:
+        text.append("The start values were given in the job, not read from the ECU's DCM file, so beating them proves little.")
+    if not all("max_error" in s for s in compare.values()):
+        text.append("Without a max_error for every output, the worst errors below were not judged.")
+    return " ".join(text)
+
+
+def report(job, r, dcm):
+    compare = job.j["compare"]
+    row = lambda *cells: "| " + " | ".join(str(c) for c in cells) + " |"
+    lines = ["# Calibration report", "",
+             "**{}**:{}".format(*verdict(job, r).split(":", 1)), "",
+             f"Fitted to {len(r['fit_recordings'])} recordings ({r['seconds'] / 3600:.1f} h). Checked on {len(r['check_recordings'])} others. Values: `{dcm}`.", "",
+             "## Errors", "", row("Output", "Values", "Recordings", "Mean squared error", "RMSE", "Mean error", "Worst", "Inside tolerance"), row(*["---"] * 8)]
+    for o, s in compare.items():
+        for values, which, key in (("start", "held out", "check_today"), ("**fitted**", "**held out**", "check"), ("fitted", "cross-validated", "cross"), ("fitted", "used in the fit", "fit")):
+            e = r[key][o]
+            lines.append(row(o, values, which, f"{e['mse']:.4g}", f"{np.sqrt(e['mse']):.4g} {s['unit']}", f"{e['bias']:+.3g}", f"{e['worst']:.4g}", f"{100 * e['inside']:.0f}% in ±{s['tolerance']:g}"))
+    lines += ["", f"The held-out recordings have been scored for {r['looks']} version(s) of this work." + (" Each further look makes this number more optimistic; only new recordings bring back a fresh one." if r["looks"] > 1 else ""),
+              "", "## Held-out recordings", "", row("Recording", "Length", *[f"{o} RMSE / worst (at)" for o in compare], "Outside the fitted range"), row(*["---"] * (len(compare) + 3))]
+    for p in r["recordings"]:
+        cells = [f"{np.sqrt(p['scores'][o]['mse']):.3g} / {p['scores'][o]['worst']:.3g} ({p['scores'][o]['worst_at_s']:.10g} s)" for o in compare]
+        lines.append(row(p["name"], f"{p['seconds'] / 60:.0f} min", *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
+    lines += ["", "## Where not to rely on it", ""]
+    weak = []
+    words = {"kept": "not enough data, start value kept", "unsettled": "not settled: other recordings give a clearly different value", "at limit": "at its limit: the model may be missing something",
+             "not cross-checked": "only two or three recordings reached it, so it was not checked against the others"}
+    for name, c in flag_counts(r).items():
+        size = np.asarray(r["values"][name]["flag"], object).size
+        weak += [f"- `{name}`: {f'{n} of {size} cells ' if size > 1 else ''}{words[flag]}" for flag, n in c.items()]
+    for w in r["weak_ranges"]:
+        span = f"{w['signal']} {w['from']:.4g} to {w['to']:.4g}"
+        if w["share"] < 0.01:
+            weak.append(f"- {span}: " + (f"only {percent(w['share'])} of the data" if w["share"] else "no data"))
+        weak += [f"- {span}: {o} RMSE {e:.3g} {compare[o]['unit']}, above the tolerance of {compare[o]['tolerance']:g}" for o, e in w["rmse"].items()]
+    lines += weak or ["No weak spot found in the ranges the recordings cover."]
+    lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
+              + ", ".join(f"{s} {a:.4g} to {b:.4g}" for s, (a, b) in r["range"].items()) + ".", ""]
+    lines += [f"- {n}" for n in r["notes"]]
+    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger.", ""]
+    singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
+    if singles:
+        lines += [row("Characteristic", "Start", "Fitted", "±", "Unit", ""), row(*["---"] * 6)]
+        for n in singles:
+            v = r["values"][n]
+            lines.append(row(f"`{n}`", f"{v['start'][0]:.6g}", f"{v['value'][0]:.6g}", f"{v['plus_minus'][0]:.2g}", job.a2l[n].unit, v["flag"][0]))
+    mark = {"": "", "kept": " k", "unsettled": " ?", "at limit": " !", "not cross-checked": " *"}
+    for n, v in r["values"].items():
+        value, flag, table = np.asarray(v["value"]), np.asarray(v["flag"], object), job.tables[n]
+        if value.size == 1:
+            continue
+        lines += ["", f"### `{n}` {job.a2l[n].unit}", "", "k = kept, ? = not settled, ! = at its limit, * = not cross-checked", ""]
+        x = [f"{a:g}" for a in table["x"]] or list(range(value.shape[0]))
+        if value.ndim == 1:
+            lines += [row("", *x), row(*["---"] * (len(x) + 1)), row("start", *[f"{a:.5g}" for a in v["start"]]),
+                      row("fitted", *[f"{a:.5g}{mark[f]}" for a, f in zip(value, flag)]), row("±", *[f"{a:.2g}" for a in v["plus_minus"]])]
+        else:
+            lines += [row("y \\ x", *x), row(*["---"] * (len(x) + 1))]
+            lines += [row(f"{y:g}", *[f"{value[i, j]:.5g}{mark[flag[i, j]]}" for i in range(value.shape[0])]) for j, y in enumerate(table["y"])]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    f = commands.add_parser("fit", help="fit and cross-validate; does not read the held-out recordings")
+    f.add_argument("job")
+    f.add_argument("--quick", action="store_true", help="skip cross-validation while you work on the model")
+    c = commands.add_parser("check", help="score the held-out recordings, write the report and the DCM file")
+    c.add_argument("job")
+    args = parser.parse_args(argv)
+    try:
+        return command_fit(args) if args.command == "fit" else command_check(args)
+    except JobError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+    except Exception:  # exit code 1 means "rejected", so a crash must not end with it
+        traceback.print_exc()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

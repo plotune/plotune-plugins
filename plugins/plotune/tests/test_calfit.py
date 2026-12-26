@@ -1,0 +1,387 @@
+"""Tests of skills/bench-calibration/scripts/calfit.py on made-up data. Needs numpy.
+
+Run: python -m unittest discover -s plugins/plotune/tests
+"""
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+try:
+    import numpy as np
+except ImportError as exc:
+    raise unittest.SkipTest("numpy is not installed") from exc
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/bench-calibration/scripts"))
+import calfit  # noqa: E402
+
+A2L = '''ASAP2_VERSION 1 71
+/begin PROJECT P "a // not a comment, READ_ONLY"
+/begin MODULE M ""
+  /begin MOD_PAR "" EPK "SW_1" /end MOD_PAR
+  /* /begin CHARACTERISTIC Hidden "" VALUE 0 RL_F 0 CM_ID 0 1 /end CHARACTERISTIC */
+  /begin COMPU_METHOD CM_ID "" IDENTICAL "%6.2" "K" /end COMPU_METHOD
+  /begin COMPU_METHOD CM_LIN "" LINEAR "%6.2" "Nm" COEFFS_LINEAR 0.5 -40 /end COMPU_METHOD
+  /begin COMPU_METHOD CM_RAT "" RAT_FUNC "%6.2" "Ohm" COEFFS 0 1000 0 0 0 1 /end COMPU_METHOD
+  /begin COMPU_METHOD CM_TAB "" TAB_VERB "%6.2" "" COMPU_TAB_REF T /end COMPU_METHOD
+  /begin RECORD_LAYOUT RL_F FNC_VALUES 1 FLOAT32_IEEE COLUMN_DIR DIRECT /end RECORD_LAYOUT
+  /begin RECORD_LAYOUT RL_B FNC_VALUES 1 UBYTE COLUMN_DIR DIRECT /end RECORD_LAYOUT
+  /begin RECORD_LAYOUT RL_W FNC_VALUES 1 UWORD COLUMN_DIR DIRECT /end RECORD_LAYOUT
+  /begin CHARACTERISTIC C_MAP "the READ_ONLY word in a text" MAP 0x10 RL_F 0 CM_ID -100 400 /end CHARACTERISTIC
+  /begin CHARACTERISTIC C_CURVE "" CURVE 0x10 RL_F 0 CM_ID -100 400 /end CHARACTERISTIC
+  /begin CHARACTERISTIC C_BYTE "" VALUE 0x10 RL_B 0 CM_LIN 0.2 60.3 /end CHARACTERISTIC
+  /begin CHARACTERISTIC C_R "" VALUE 0x10 RL_W 0 CM_RAT 0 1 /end CHARACTERISTIC
+  /begin CHARACTERISTIC C_C "" VALUE 0x10 RL_F 0 CM_ID 1 1000000 /end CHARACTERISTIC
+  /begin CHARACTERISTIC C_TAB "" VALUE 0x10 RL_B 0 CM_TAB 0 3 /end CHARACTERISTIC
+  /begin CHARACTERISTIC C_LOCKED "" VALUE 0x10 RL_F 0 CM_ID 0 3 READ_ONLY /end CHARACTERISTIC
+/end MODULE
+/end PROJECT
+'''
+X, Y = [0.0, 10.0, 20.0, 30.0], [0.0, 1.0, 2.0]
+MAP_MODEL = 'def predict(u, cal):\n    return {"z": cal.map("C_MAP", u["x"], u["y"])}\n'
+HEAT_MODEL = '''def start(u, measured, cal):
+    return {"t": measured["t"]}
+def step(u, x, cal, dt):
+    return {"t": x["t"] + dt * (cal["C_R"] * u["i"] ** 2 - 5 * (x["t"] - 20)) / cal["C_C"]}, x
+'''
+
+
+def truth(x, y):
+    return 3 * x + 20 * y - 5
+
+
+class CalfitTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        (self.dir / "ecu.a2l").write_text(A2L, encoding="utf-8")
+        self.random = np.random.default_rng(1)
+
+    def csv(self, name, **columns):
+        np.savetxt(self.dir / name, np.stack(list(columns.values()), 1), delimiter=",", header=",".join(columns), comments="", fmt="%.9g")
+
+    def job(self, model, **extra):
+        (self.dir / "model.py").write_text(model, encoding="utf-8")
+        job = {"a2l": "ecu.a2l", "model": "model.py", "recordings": "r*.csv", **extra}
+        (self.dir / "job.json").write_text(json.dumps(job), encoding="utf-8")
+        return self.dir / "job.json"
+
+    def run_tool(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = calfit.main([str(a) for a in args])
+        return code, out.getvalue() + err.getvalue()
+
+    def map_job(self, start=0, noise=0.1, high=20, **extra):
+        for k in range(5):
+            x, y = self.random.uniform(0, high, 400), self.random.uniform(0, 2, 400)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, y=y, z=truth(x, y) + self.random.normal(0, noise, 400))
+        return self.job(MAP_MODEL, step_s=1.0, signals={"x": "x", "y": "y"}, check="r4.csv",
+                        compare={"z": {"channel": "z", "tolerance": 1, "unit": "K"}},
+                        fit=[{"name": "C_MAP", "x": X, "y": Y, "start": start}], **extra)
+
+    # A2L and DCM
+
+    def test_a2l_reads_what_a_fit_needs(self):
+        found, epk = calfit.read_a2l(self.dir / "ecu.a2l")
+        self.assertEqual(epk, "SW_1")
+        self.assertNotIn("Hidden", found)
+        self.assertIsNone(found["C_MAP"].why_not())
+        self.assertIn("TAB_VERB", found["C_TAB"].why_not())
+        self.assertIn("READ_ONLY", found["C_LOCKED"].why_not())
+        self.assertEqual((found["C_BYTE"].unit, found["C_BYTE"].data_type), ("Nm", "UBYTE"))
+
+    def test_values_are_rounded_to_what_the_ecu_stores_inside_the_limits(self):
+        found, _ = calfit.read_a2l(self.dir / "ecu.a2l")
+        byte = found["C_BYTE"]  # 0.5 Nm steps from -40
+        self.assertEqual(byte.stored([10.3, 0.0, 99.0], byte.lower, byte.upper).tolist(), [10.5, 0.5, 60.0])
+        self.assertEqual(found["C_R"].stored([0.0123456], 0, 1).tolist(), [0.012])
+        self.assertEqual(found["C_C"].stored([1.1], 1, 2).tolist(), [1.1])
+
+    def test_dcm_round_trip_keeps_the_orientation_of_a_map(self):
+        found, epk = calfit.read_a2l(self.dir / "ecu.a2l")
+        z = np.array([[truth(x, y) for y in Y] for x in X])
+        calfit.write_dcm(self.dir / "a.dcm", [(found["C_MAP"], {"values": z, "x": X, "y": Y}),
+                                              (found["C_R"], {"values": np.array([0.5]), "x": [], "y": []})], epk, ["note"])
+        back = calfit.read_dcm(self.dir / "a.dcm")
+        np.testing.assert_allclose(back["C_MAP"]["values"], z)
+        self.assertEqual((back["C_MAP"]["x"], back["C_MAP"]["y"]), (X, Y))
+        text = (self.dir / "a.dcm").read_text(encoding="utf-8")
+        self.assertIn('KENNFELD C_MAP 4 3', text)
+        self.assertIn("ST/Y 1\n  WERT 15 45 75 105\n", text)  # along x for one y
+        self.assertIn('EPK "SW_1"', text)
+
+    def test_a_broken_dcm_is_refused(self):
+        (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nKENNLINIE A 3\nST/X 1 2 3\nWERT 1 2\nEND\n", encoding="utf-8")
+        with self.assertRaisesRegex(calfit.JobError, "2 values"):
+            calfit.read_dcm(self.dir / "a.dcm")
+
+    def test_a_dcm_with_a_missing_end_or_shifted_rows_is_refused(self):
+        for body, message in (("FESTWERT A\nWERT 1\nFESTWERT B\nWERT 2\nEND", "no END"), ("FESTWERT A\nWERT 1", "no END"),
+                              ("KENNFELD A 2 2\nST/X 1 2\nST/Y 1\nWERT 1 2 3\nST/Y 2\nWERT 4\nEND", "the row before"),
+                              ("FESTWERT A\nWERT 1,5\nEND", "1,5"), ("KENNLINIE A\nST/X 1 2\nWERT 1 2\nEND", "size")):
+            with self.subTest(message=message):
+                (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\n" + body + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(calfit.JobError, message):
+                    calfit.read_dcm(self.dir / "a.dcm")
+
+    def test_a2l_oddities_that_do_not_matter_are_passed_over(self):
+        text = A2L.replace('"Ohm" COEFFS 0 1000 0 0 0 1', '"Ohm"').replace("CM_LIN 0.2 60.3", "CM_LIN 0x0 0x3C/* max */").replace("RL_F 0 CM_ID 1 1000000", "RL_F 0 CM_GONE 1 1000000")
+        second = text[text.index("/begin MODULE"):text.index("/end PROJECT")].replace("0x3C", "7")
+        (self.dir / "ecu.a2l").write_text(text.replace("/end PROJECT", second + "/end PROJECT"), encoding="utf-8")
+        found, _ = calfit.read_a2l(self.dir / "ecu.a2l")
+        self.assertEqual((found["C_BYTE"].lower, found["C_BYTE"].upper), (0, 60))
+        self.assertIn("coefficients", found["C_R"].why_not())
+        self.assertIn("not in the A2L", found["C_C"].why_not())
+
+    # Fitting
+
+    def test_a_map_is_fitted_and_cells_without_data_are_kept(self):
+        job = self.map_job(start=7)
+        self.assertEqual(self.run_tool("fit", job), (0, unittest.mock.ANY))
+        code, text = self.run_tool("check", job)
+        self.assertEqual(code, 0, text)
+        out = self.dir / "calibration"
+        fitted = calfit.read_dcm(out / "calibration.dcm")["C_MAP"]["values"]
+        want = np.array([[truth(x, y) for y in Y] for x in X])
+        np.testing.assert_allclose(fitted[:3], want[:3], atol=0.2)
+        self.assertEqual(fitted[3].tolist(), [7, 7, 7])  # no recording went above x = 20
+        report = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("3 of 12 cells not enough data", report)
+        self.assertIn("**ACCEPTED**", report)
+        self.assertIn("proves little", report)  # the start values are made up in the job
+        self.assertTrue((out / "check/r4.csv").exists())
+
+    def test_values_of_very_different_size_are_fitted_together(self):
+        """A resistance of 0.05 and a heat capacity of 3000: the capacity did not move before the matrix was scaled."""
+        for k in range(4):
+            current = np.repeat(self.random.uniform(0, 100, 12), 100)
+            t = [30.0]
+            for i in current[:-1]:
+                t.append(t[-1] + (0.05 * i ** 2 - 5 * (t[-1] - 20)) / 3000)
+            self.csv(f"r{k}.csv", time=np.arange(1200.0), i=current, t=np.array(t) + self.random.normal(0, 0.05, 1200))
+        job = self.job(HEAT_MODEL, step_s=1.0, signals={"i": "i"}, check="r3.csv", compare={"t": {"channel": "t", "tolerance": 1}},
+                       fit=[{"name": "C_R", "start": 0.2}, {"name": "C_C", "start": 20000}])
+        code, text = self.run_tool("fit", job)
+        self.assertEqual(code, 0, text)
+        values = json.loads((self.dir / "calibration/fit.json").read_text(encoding="utf-8"))["values"]
+        self.assertAlmostEqual(values["C_R"]["value"][0], 0.05, delta=0.001)
+        self.assertAlmostEqual(values["C_C"]["value"][0], 3000, delta=60)
+        self.assertEqual(values["C_C"]["flag"], [""])
+
+    def test_two_values_that_only_act_as_a_sum_are_not_settled(self):
+        self.map_job()
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"] + cal["C_R"] * u["x"] * (1 + 1e-6 * u["y"])}\n',
+                       step_s=1.0, signals={"x": "x", "y": "y"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 10}},
+                       fit=[{"name": "C_C", "start": 3.65}, {"name": "C_R", "start": 0.5}])
+        self.assertEqual(self.run_tool("fit", job), (0, unittest.mock.ANY))
+        values = json.loads((self.dir / "calibration/fit.json").read_text(encoding="utf-8"))["values"]
+        self.assertEqual(values["C_R"]["flag"], ["unsettled"])
+
+    def test_worse_values_are_rejected(self):
+        job = self.map_job(start=[[truth(x, y) for y in Y] for x in X], noise=0)
+        x = np.linspace(0, 20, 400)
+        for k in range(4):  # the fit recordings have a sensor fault, the held-out one has not
+            self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, y=(x * 7 + k / 3) % 2, z=truth(x, (x * 7 + k / 3) % 2) + 30)
+        self.assertEqual(self.run_tool("fit", job), (0, unittest.mock.ANY))
+        code, text = self.run_tool("check", job)
+        self.assertEqual(code, 1)
+        self.assertIn("REJECTED", text)
+        self.assertTrue((self.dir / "calibration/calibration-rejected.dcm").exists())
+        self.assertFalse((self.dir / "calibration/calibration.dcm").exists())
+
+    def result(self, name="fit.json"):
+        return json.loads((self.dir / "calibration" / name).read_text(encoding="utf-8"))
+
+    def line_job(self, item, slope=1.0, offset=0.0, model='def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]}\n', check_low=0.0, **extra):
+        for k in range(5):
+            x = self.random.uniform(check_low if k == 4 else 1, 20, 200)
+            self.csv(f"r{k}.csv", time=np.arange(200.0), x=x, z=slope * x + offset + self.random.normal(0, 0.01, 200))
+        return self.job(model, step_s=1.0, signals={"x": "x"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}}, fit=[item], **extra)
+
+    def test_no_number_on_a_held_out_recording_rejects(self):
+        job = self.line_job({"name": "C_C", "start": 5}, slope=2, check_low=-20,
+                            model='import numpy as np\ndef predict(u, cal):\n    return {"z": cal["C_C"] * np.sqrt(u["x"]) ** 2}\n')
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        code, text = self.run_tool("check", job)
+        self.assertEqual(code, 1)
+        self.assertIn("gives no number for z", text)
+
+    def test_a_model_that_changes_its_inputs_is_stopped(self):
+        job = self.line_job({"name": "C_C", "start": 5}, model='def predict(u, cal):\n    x = u["x"]\n    x /= 2\n    return {"z": cal["C_C"] * x}\n')
+        code, text = self.run_tool("fit", job)
+        self.assertEqual(code, 2)
+        self.assertIn("read-only", text)
+
+    def test_a_lookup_follows_an_argument_changed_in_place(self):
+        cal = calfit.Cal({"A": {"values": [0.0, 10.0, 20.0], "x": [0.0, 1.0, 2.0], "y": []}})
+        x = np.array([[0.5]])
+        self.assertEqual(cal.curve("A", x).item(), 5)
+        x += 1
+        self.assertEqual(cal.curve("A", x).item(), 15)
+
+    def test_an_integer_value_at_its_last_step_is_at_its_limit(self):
+        self.run_tool("fit", self.line_job({"name": "C_BYTE", "start": 5}, slope=62, model='def predict(u, cal):\n    return {"z": cal["C_BYTE"] * u["x"]}\n'))
+        self.assertEqual(self.result()["values"]["C_BYTE"], {**self.result()["values"]["C_BYTE"], "value": [60.0], "flag": ["at limit"]})
+
+    def test_a_value_without_influence_is_not_settled(self):
+        self.run_tool("fit", self.line_job({"name": "C_C", "start": 390, "min": 380, "max": 420}, model='def predict(u, cal):\n    return {"z": u["x"] + 0 * cal["C_C"]}\n'))
+        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["unsettled"])
+
+    def test_a_cell_only_two_recordings_reach_is_marked(self):
+        job = self.map_job()
+        for k in range(2):
+            x, y = self.random.uniform(0, 30, 400), self.random.uniform(0, 2, 400)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, y=y, z=truth(x, y))
+        self.run_tool("fit", job)
+        self.assertEqual(set(self.result()["values"]["C_MAP"]["flag"][3]), {"not cross-checked"})
+
+    def test_a_cell_that_only_the_fitted_model_reaches_is_fitted(self):
+        """The curve is read at a computed temperature, which the start values keep far too low."""
+        model = 'def predict(u, cal):\n    return {"t": 5 * cal["C_C"] * u["x"], "z": cal.curve("C_CURVE", 5 * cal["C_C"] * u["x"])}\n'
+        for k in range(5):
+            x = self.random.uniform(0, 2, 400)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, t=15 * x, z=2 * 15 * x)
+        job = self.job(model, step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"t": {"channel": "t", "tolerance": 0.01}, "z": {"channel": "z", "tolerance": 1}},
+                       fit=[{"name": "C_C", "start": 1}, {"name": "C_CURVE", "x": X, "start": 0}])
+        code, text = self.run_tool("fit", job)
+        self.assertEqual(code, 0, text)
+        np.testing.assert_allclose(self.result()["values"]["C_CURVE"]["value"], [0, 20, 40, 60], atol=0.1)
+
+    def test_a_kept_start_value_outside_the_a2l_limits_stops_the_fit(self):
+        code, text = self.run_tool("fit", self.map_job(start=900))
+        self.assertEqual(code, 2)
+        self.assertIn("outside the A2L limits", text)
+
+    def test_swapped_axes_are_refused(self):
+        text = (self.dir / "ecu.a2l").read_text(encoding="utf-8")
+        axis = " /begin AXIS_DESCR STD_AXIS I CM_ID {} 0 0xFF /end AXIS_DESCR"
+        (self.dir / "ecu.a2l").write_text(text.replace("CM_ID -100 400 /end", "CM_ID -100 400" + axis.format(3) + axis.format(4) + " /end", 1), encoding="utf-8")
+        self.assertIn("swapped", self.run_tool("fit", self.map_job())[1])
+
+    # Keeping the held-out recordings honest
+
+    def test_fit_does_not_use_the_held_out_recording(self):
+        job = self.map_job()
+        self.run_tool("fit", job, "--quick")
+        first = json.loads((self.dir / "calibration/fit.json").read_text(encoding="utf-8"))
+        self.csv("r4.csv", time=np.arange(400.0), x=np.full(400, 5.0), y=np.full(400, 1.0), z=np.full(400, 1e6))
+        self.run_tool("fit", job, "--quick")
+        second = json.loads((self.dir / "calibration/fit.json").read_text(encoding="utf-8"))
+        self.assertEqual(first["values"], second["values"])
+
+    def test_check_refuses_a_quick_or_outdated_fit_and_counts_the_looks(self):
+        job = self.map_job()
+        self.run_tool("fit", job, "--quick")
+        self.assertIn("--quick", self.run_tool("check", job)[1])
+        self.run_tool("fit", job)
+        self.run_tool("check", job)
+        self.run_tool("check", job)
+        report = self.dir / "calibration/report.md"
+        self.assertIn("scored for 1 version(s)", report.read_text(encoding="utf-8"))
+        (self.dir / "model.py").write_text(MAP_MODEL + "# changed\n", encoding="utf-8")
+        code, text = self.run_tool("check", job)
+        self.assertEqual(code, 2)
+        self.assertIn("run fit again", text)
+        self.run_tool("fit", job)
+        self.run_tool("check", job)
+        self.assertIn("scored for 2 version(s)", report.read_text(encoding="utf-8"))
+
+    def test_a_gap_and_a_unix_clock_survive_in_the_curves(self):
+        job = self.map_job()
+        x, y = self.random.uniform(0, 20, 400), self.random.uniform(0, 2, 400)
+        t = 1.7e9 + np.arange(400.0) + np.where(np.arange(400) < 200, 0, 50)
+        np.savetxt(self.dir / "r4.csv", np.stack([t, x, y, truth(x, y)], 1), delimiter=",", header="time,x,y,z", comments="", fmt="%.12g")
+        self.run_tool("fit", job)
+        self.run_tool("check", job)
+        self.assertEqual(sorted(p.name for p in (self.dir / "calibration/check").iterdir()), ["r4-part2.csv", "r4.csv"])
+        self.assertEqual(np.loadtxt(self.dir / "calibration/check/r4-part2.csv", delimiter=",", skiprows=1)[0, 0], 1.7e9 + 250)
+
+    def test_the_same_recording_under_two_names_is_refused(self):
+        job = self.map_job()
+        (self.dir / "r9.csv").write_bytes((self.dir / "r4.csv").read_bytes())
+        code, text = self.run_tool("fit", job)
+        self.assertEqual(code, 2)
+        self.assertIn("the same recording", text)
+
+    def test_without_check_the_job_stops_and_proposes_one(self):
+        job = self.map_job()
+        job.write_text(job.read_text(encoding="utf-8").replace('"check": "r4.csv", ', ""), encoding="utf-8")
+        code, text = self.run_tool("fit", job)
+        self.assertEqual(code, 2)
+        self.assertRegex(text, r'random pick: \["r\d.csv"\]')
+
+    def test_looks_are_counted_per_recording(self):
+        job = self.map_job()
+        self.run_tool("fit", job)
+        self.run_tool("check", job)
+        job.write_text(job.read_text(encoding="utf-8").replace('"check": "r4.csv"', '"check": ["r3.csv", "r4.csv"]'), encoding="utf-8")
+        self.run_tool("fit", job)
+        self.run_tool("check", job)
+        self.assertEqual(self.result("result.json")["looks"], 2)
+        job.write_text(job.read_text(encoding="utf-8").replace('["r3.csv", "r4.csv"]', '"r3.csv"'), encoding="utf-8")
+        self.assertIn("r4.csv was held out and scored before", self.run_tool("fit", job)[1])
+
+    def test_check_notices_a_changed_fit_recording_and_a_new_fit_clears_old_results(self):
+        job = self.map_job()
+        self.run_tool("fit", job)
+        self.assertEqual(self.run_tool("check", job)[0], 0)
+        self.csv("r0.csv", time=np.arange(400.0), x=np.full(400, 5.0), y=np.full(400, 1.0), z=np.full(400, 50.0))
+        self.assertIn("run fit again", self.run_tool("check", job)[1])
+        self.run_tool("fit", job)
+        self.assertFalse((self.dir / "calibration/calibration.dcm").exists())
+
+    def test_a_mostly_empty_held_out_recording_is_not_scored(self):
+        job = self.map_job()
+        self.run_tool("fit", job)
+        rows = [f"{t},{5 if t < 50 else ''},1,30" for t in range(400)]
+        (self.dir / "r4.csv").write_text("time,x,y,z\n" + "\n".join(rows), encoding="utf-8")
+        self.run_tool("fit", job)
+        code, text = self.run_tool("check", job)
+        self.assertEqual(code, 2)
+        self.assertIn("no value of x for 88%", text)
+
+    # Recordings
+
+    def recording(self, text, signals, step=1.0):
+        path = self.dir / "one.csv"
+        path.write_text(text, encoding="utf-8")
+        return calfit.load_recording(path, {"step_s": step, "signals": signals, "compare": {"m": {"channel": "m"}}})[0]
+
+    def test_a_gap_splits_the_recording(self):
+        rows = [f"{t},{t},1" for t in [*range(20), *range(100, 130)]]
+        parts = self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}})
+        self.assertEqual([(p["t"][0], p["t"][-1]) for p in parts], [(0, 19), (100, 129)])
+
+    def test_units_row_semicolons_and_decimal_commas(self):
+        rows = [f"{t},0;{t},5;1,0" for t in range(20)]
+        parts = self.recording('"time";"a";"m"\ns;V;K\n' + "\n".join(rows), {"a": {"channel": "a"}})
+        self.assertEqual(parts[0]["u"]["a"][:3].tolist(), [0.5, 1.5, 2.5])
+
+    def test_a_late_decimal_comma_and_quoted_numbers_are_read_and_text_is_refused(self):
+        rows = [f"{t};{t}" + (",5" if t > 500 else "") + ";\"1\"" for t in range(600)]
+        part = self.recording("time;a;m\n" + "\n".join(rows), {"a": {"channel": "a"}})[0]
+        self.assertEqual((len(part["t"]), part["u"]["a"][-1]), (600, 599.5))
+        with self.assertRaisesRegex(calfit.JobError, "row 21"):
+            self.recording("time,a,m\n" + "\n".join(f"{t},{t if t != 19 else 'bad'},1" for t in range(40)), {"a": {"channel": "a"}})
+
+    def test_a_signal_logged_only_on_change_is_held_to_the_end(self):
+        rows = [f"{t},{ {0: 1, 10: 2, 150: 3}.get(t, '')},1" for t in range(200)]
+        part = self.recording("time,gear,m\n" + "\n".join(rows), {"gear": {"channel": "gear", "hold": True}})[0]
+        self.assertEqual((len(part["t"]), part["u"]["gear"][149], part["u"]["gear"][199]), (200, 2, 3))
+
+    def test_a_state_signal_is_held_and_a_fast_signal_is_averaged(self):
+        rows = [f"{t / 4},{4 if t > 41 else 3},{(-1) ** t}" for t in range(120)]
+        part = self.recording("time,gear,m\n" + "\n".join(rows), {"gear": {"channel": "gear", "hold": True}})[0]
+        self.assertEqual(set(part["u"]["gear"]), {3.0, 4.0})
+        self.assertLess(np.abs(part["m"]["m"][1:-1]).max(), 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
