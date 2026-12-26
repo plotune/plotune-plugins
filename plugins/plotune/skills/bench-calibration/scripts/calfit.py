@@ -152,10 +152,11 @@ class Characteristic:
         except (ValueError, OverflowError):
             self.axis_points = []
         self.data_type = layouts.get(tokens[4])
-        self.count = None  # of a VAL_BLK
+        self.count, self.matrix = None, False  # of a VAL_BLK
         for keyword, most in (("MATRIX_DIM", 3), ("NUMBER", 1)):
             sizes = [int(t) for t in takewhile(str.isdigit, after(tokens[9:], keyword, most) or [])]
             self.count = int(np.prod(sizes)) or self.count if sizes else self.count
+            self.matrix = self.matrix or sum(n > 1 for n in sizes) > 1
         self.read_only = after(tokens, "READ_ONLY", 0) is not None
         unit = after(tokens, "PHYS_UNIT")
         self.unit = str(unit[0]) if unit else self.conversion.unit
@@ -164,6 +165,8 @@ class Characteristic:
         """Why this characteristic cannot be fitted, or None."""
         if self.kind not in ("VALUE", "VAL_BLK", "CURVE", "MAP"):
             return f"{self.kind} is not supported"
+        if self.kind == "VAL_BLK" and self.matrix:
+            return "a block of rows and columns cannot be fitted"
         if self.read_only:
             return "READ_ONLY in the A2L"
         if self.conversion.c is None:
@@ -353,7 +356,10 @@ def read_csv(path, channels, job):
             pass
     if data is None:
         data, commas, points, grouped = [], None, None, True
-        for k, row in enumerate(csv.reader(rows[skipped:], delimiter=delimiter), 2 + skipped):
+        reader = csv.reader(rows[skipped:], delimiter=delimiter)
+        for k, row in enumerate(reader, 2 + skipped):
+            if reader.line_num != k - 1 - skipped:
+                raise JobError(f"{path}, row {k}: a quote is not closed, or a cell has a line break in it")
             fits(k, row)
             cells = [row[c].strip() if c < len(row) else "" for c in columns]
             if decimal_comma:
@@ -414,7 +420,8 @@ def read_mf4(path, channels, job):
                     v = np.asarray(v, float) if numeric else np.full(len(v), np.nan)
                     v = np.where(np.isnan(v), raw.samples, v) if c in held else v
                 elif not numeric:  # a state: its number
-                    v = raw.samples
+                    named = np.array([bool(x) for x in v])
+                    v = raw.samples if c in held or named.all() else np.where(named, np.nan, raw.samples)
             out[c] = (np.asarray(s.timestamps, float), np.asarray(v, float))
     return out
 
@@ -513,14 +520,17 @@ def load_recording(path, job):
                 values[k][a:np.searchsorted(grid, following[0] - clock_noise(grid, step)) if len(following) else None] = np.nan
     seen = [v for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items() if not signals[k].get("hold")]
     good = (np.any(np.isfinite(seen), axis=0) if seen else present) & np.all([np.isfinite(v) for v in u.values()], axis=0)
-    ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
-    # Between two samples of a slow measured output there is nothing to compare with. The first point of a part is the start state.
+    # Between two samples of a slow measured output there is nothing to compare with.
     sampled = {}
     for k, s in job["compare"].items():
         t, v = data[s["channel"]]
         t = t[np.isfinite(t) & np.isfinite(v)]
         j = np.clip(np.searchsorted(t, grid), 1, max(len(t) - 1, 1))
-        sampled[k] = s.get("hold") or np.minimum(np.abs(grid - t[j - 1]), np.abs(t[np.minimum(j, len(t) - 1)] - grid)) <= step / 2 + clock_noise(grid, step)
+        sampled[k] = np.full(len(grid), True) if s.get("hold") else np.minimum(np.abs(grid - t[j - 1]), np.abs(t[np.minimum(j, len(t) - 1)] - grid)) <= step / 2 + clock_noise(grid, step)
+        for a in np.flatnonzero(np.diff(np.append(False, good).astype(int)) == 1):  # nor is a line across a hole a start state
+            following = np.flatnonzero(sampled[k][a:])
+            m[k][a:a + following[0] if len(following) else None] = np.nan
+    ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
     parts, i, name = [], 0, Path(path).name
     while i < len(grid):
         if not good[i] or not ready[i]:
@@ -536,9 +546,9 @@ def load_recording(path, job):
         raise JobError(f"{path}: no stretch where all signals are present; a larger max_gap_s bridges pauses between samples")
     kept = sum(int(np.all([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
     for p in parts:
-        first = np.arange(len(p["t"])) == 0
         at = np.searchsorted(grid, p["t"][0])
-        p["m"] = {k: np.where(first | (sampled[k] if sampled[k] is True else sampled[k][at:at + len(first)]), v, np.nan) for k, v in p["m"].items()}
+        p["start"] = {k: v[0] for k, v in p["m"].items()}
+        p["m"] = {k: np.where(sampled[k][at:at + len(v)], v, np.nan) for k, v in p["m"].items()}
     notes = [f"{name}: {remark}"] if remark else []
     for c in sorted({s["channel"] for s in used if s.get("hold")}):
         t, v = data[c]
@@ -556,7 +566,7 @@ def load_recording(path, job):
     return parts, kept, "; ".join([*notes, f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; "
                          + ("no value of " if holes[0][0] > 0 else "the stretches between the holes are too short")
                          + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0)
-                         + ". A larger max_gap_s bridges short holes"])
+                         + ". max_gap_s sets how long a pause has to be to count as a hole"])
 
 
 # ───────────── the calibration values a model reads ─────────────
@@ -682,7 +692,10 @@ class Batch:
             self.m = np.stack([np.concatenate([p["m"][o] for p in self.parts]) for o in self.outputs])
             self.owner = (np.repeat(part_owner, self.lengths), len(files))
         self.samples = int(self.lengths.sum())
-        self.compared = max(int(np.isfinite(self.m).sum()), 1)
+        # Every output counts the same, however often it was logged: the errors of a slow one weigh more.
+        counts = np.array([max(sum(int(np.isfinite(p["m"][o]).sum()) for p in self.parts), 1) for o in self.outputs])
+        self.tolerance = self.tolerance * np.sqrt(counts / counts.max())
+        self.compared, self.fewest = int(counts.max()) * len(self.outputs), int(counts.min())
         for v in [*self.u.values(), self.m]:
             v.flags.writeable = False  # a model that changes its inputs in place gets an error, not changed recordings
 
@@ -719,7 +732,7 @@ class Batch:
                     cal.columns, cal.measured = m.shape[1], np.isfinite(m).any(0)
                     yield self._checked(self._call(self.model.predict, u, cal), rows, m.shape[1]), m, a
                 return
-            first = {o: self.m[i, 0][None] for i, o in enumerate(self.outputs)}
+            first = {o: np.array([p["start"][o] for p in self.parts])[None] for o in self.outputs}
             cal.columns = len(self.parts)
             state = self._call(self.model.start, {k: v[0][None] for k, v in self.u.items()}, first, cal)
             state = {k: np.broadcast_to(np.asarray(v, float), (rows, len(self.parts))) for k, v in state.items()}
@@ -739,6 +752,11 @@ class Batch:
                     pin(state)
                     state = {k: np.broadcast_to(np.asarray(v)[:1], (rows, alive)) for k, v in state.items()}
                 yield self._checked(y, rows, alive), self.m[:, t, :alive], t
+
+    def clear_gain(self, idle):
+        """The share by which the error has to fall before a tried value is taken. A limit that was never reached can
+        always be lowered onto the noise of a few samples, so a value without effect needs more."""
+        return max(1e-3, min(50 / self.fewest, 0.2)) if idle else 1e-3
 
     jumpy = frozenset()  # the values that `search` found to jump: they get wide steps
 
@@ -924,7 +942,8 @@ def search(batch, tables, free, start, lower, upper, log=None):
     batch.jumpy = frozenset()
     p, ended = fit(batch, tables, free, start, lower, upper, log)
     for _ in range(5):
-        jumpy = batch.jumpy | {cell for cell, j in zip(free, batch.jumps(tables, free, p, lower, upper)[1]) if j}
+        idle, jump = batch.jumps(tables, free, p, lower, upper)
+        jumpy = batch.jumpy | {cell for cell, j in zip(free, jump) if j}
         best = error(p)
         if jumpy != batch.jumpy:
             batch.jumpy = frozenset(jumpy)
@@ -942,7 +961,7 @@ def search(batch, tables, free, start, lower, upper, log=None):
             candidates = np.repeat(p[None], len(tries), 0)
             candidates[:, k] = tries
             errors = batch.errors(Cal(tables, free, candidates))
-            if np.nanmin(errors) < best:
+            if np.nanmin(errors) < best * (1 - batch.clear_gain(idle[k])):
                 p, best = candidates[int(np.nanargmin(errors))], float(np.nanmin(errors))
         if best > before * (1 - 1e-3):
             break
@@ -979,6 +998,9 @@ class Job:
                     wrong.append(f"{what}.{k} needs an object with a channel")
                 elif isinstance(s, dict):
                     wrong += [f"{what}.{k}: {n} has to be a number" for n in ("tolerance", "max_error") if n in s and not number(s[n])]
+        wrong += [f"{k} has to be a text" for k in ("a2l", "model", "start", "out", "time") if j.get(k) is not None and not isinstance(j[k], str)]
+        wrong += [f"{k} has to be a pattern or a list of patterns" for k in ("recordings", "check")
+                  if j.get(k) and not (isinstance(j[k], str) or isinstance(j[k], list) and all(isinstance(v, str) for v in j[k]))]
         names = []
         for f in j["fit"] if isinstance(j["fit"], list) else [None]:
             if not (isinstance(f, str) or isinstance(f, dict) and isinstance(f.get("name"), str)):
@@ -986,6 +1008,8 @@ class Job:
                 continue
             names.append(f if isinstance(f, str) else f["name"])
             wrong += [f"{names[-1]}: {n} has to be a number" for n in ("min", "max") if isinstance(f, dict) and n in f and not number(f[n])]
+            wrong += [f"{names[-1]}: {n} has to be a list of numbers" for n in ("x", "y")
+                      if isinstance(f, dict) and n in f and not (isinstance(f[n], list) and all(number(v) for v in f[n]))]
         wrong += [f"{n} is in fit twice" for n in sorted({n for n in names if names.count(n) > 1})]
         if wrong:
             raise JobError(f"{path}: " + "; ".join(wrong))
@@ -1038,6 +1062,8 @@ class Job:
                 values = np.asarray(item["start"], float)
             except (TypeError, ValueError) as exc:
                 raise JobError(f"{name}: start is not a number or a full table ({exc})") from exc
+            if not np.isfinite(values).all():
+                raise JobError(f"{name}: start has a value that is not a number")
             if (values.size != 1 and values.shape != shape) or 0 in shape:
                 raise JobError(f"{name}: start is {' x '.join(map(str, values.shape)) or 'one value'}, but it needs {' x '.join(map(str, shape))}"
                                + (", a list per x point" if c.kind == "MAP" else ""))
@@ -1092,6 +1118,8 @@ class Job:
             hits = [str(exact)] if exact.is_file() else sorted(glob.glob(os.path.join(glob.escape(str(self.dir)), pattern), recursive=True))
             if not hits:
                 raise JobError(f"no recording matches {pattern}")
+            own = self.out / "check"  # curves of an earlier check, found by a pattern such as **/*.csv
+            hits = [h for h in hits if own not in Path(os.path.abspath(h)).parents or not (self.out / "fit.json").is_file()]
             out += [os.path.normpath(hit) for hit in hits]  # one spelling per file
         return sorted(set(out))
 
@@ -1235,6 +1263,28 @@ def _load_worker(path):
     _worker["parts"], _worker["notes"], _ = job.load(job.fit_files)
 
 
+def reach(job, batch, values, kept):
+    """The values with the kept cells of a table moved together, where that makes the error clearly smaller: a limit curve
+    that starts too high has no effect in any cell, although the recordings reach the real limit."""
+    out = {n: v.copy() for n, v in values.items()}
+    best = float(batch.errors(Cal(job.with_values(out)))[0])
+    for name, cells in kept.items():
+        cells = [tuple(c) for c in cells]
+        if not cells:
+            continue
+        now, (lower, upper) = np.array([out[name][c] for c in cells]), job.limits[name]
+        far = 20 * max(np.abs(now).max(), 1e-3)
+        shifts = np.linspace(max(lower - now.max(), -far), min(upper - now.min(), far), 17)
+        tries = np.clip(np.concatenate([now * 2.0 ** (np.arange(-12, 13)[:, None] / 4), now + shifts[:, None]]), lower, upper)
+        errors = batch.errors(Cal(job.with_values(out), [(name, c) for c in cells], tries))
+        k = int(np.argmin(errors))
+        if errors[k] < best * (1 - batch.clear_gain(True)):
+            best = float(errors[k])
+            for c, v in zip(cells, tries[k]):
+                out[name][c] = v
+    return out
+
+
 def _fit_part(args):
     """Fits on the fit recordings, less the ones of `leave_out`, and predicts those."""
     leave_out, talk = args
@@ -1252,7 +1302,8 @@ def _fit_part(args):
         for (name, index), v in zip(free, p):
             values[name][index] = v
         # A table over something the model computes may now be reached at other places than with the start values.
-        now = free_cells(job, batch, job.with_values(values), free)[0]
+        moved = reach(job, batch, values, kept)
+        now = free_cells(job, batch, job.with_values(moved), free)[0]
         gained = [cell for cell in now if cell not in free]
         lost = [cell for cell in free if cell not in now]
         for name, index in lost:
@@ -1263,7 +1314,8 @@ def _fit_part(args):
         if attempt == 2 or not (gained or lost) or not (free or gained):
             break
         kept = {n: [c for c in cells if (n, tuple(c)) not in gained] for n, cells in kept.items()}
-        more, more_lower, more_upper = job.start_vector(gained)
+        _, more_lower, more_upper = job.start_vector(gained)
+        more = np.clip([moved[n][i] for n, i in gained], more_lower, more_upper)
         free, start = free + gained, np.concatenate([p, more])
         lower, upper = np.concatenate([lower, more_lower]), np.concatenate([upper, more_upper])
     if not free and not leave_out:
@@ -1554,7 +1606,7 @@ def report(job, r, dcm):
         lines.append(row(p["name"], f"{p['seconds'] / 60:.0f} min", *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
-    words = {"kept": "not enough data, start value kept", "unsettled": "not settled: other recordings give a clearly different value", "at limit": "at its limit: the model may be missing something",
+    words = {"kept": "too few samples depend on it, start value kept", "unsettled": "not settled: other recordings give a clearly different value", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached",
              "not smooth": "not smooth: the model switches or rounds here, so the search may have stopped at a wrong value and ± is too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}

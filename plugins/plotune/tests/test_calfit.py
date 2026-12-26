@@ -156,7 +156,7 @@ class CalfitTest(unittest.TestCase):
         np.testing.assert_allclose(fitted[:3], want[:3], atol=0.2)
         self.assertEqual(fitted[3].tolist(), [7, 7, 7])  # no recording went above x = 20
         report = (out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("3 of 12 cells not enough data", report)
+        self.assertIn("3 of 12 cells too few samples depend on it", report)
         self.assertIn("**ACCEPTED**", report)
         self.assertIn("proves little", report)  # the start values are made up in the job
         self.assertTrue((out / "check/r4.csv").exists())
@@ -512,6 +512,41 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(set(out[np.isfinite(out)].round(9)), {0, 100})
         self.assertEqual(np.isnan(out).sum(), 7)
 
+    def limit_job(self, model, make, fit, compare, a2l=("0 3 READ_ONLY", "0 500")):
+        (self.dir / "ecu.a2l").write_text(A2L.replace("C_LOCKED", "C_LIMIT").replace(*a2l), encoding="utf-8")
+        for k in range(7):
+            self.csv(f"r{k}.csv", **make(k))
+        job = self.job("import numpy as np\ndef predict(u, cal):\n    return " + model + "\n", step_s=1.0, signals={"x": "x", "n": "n"}, check="r6.csv", compare=compare, fit=fit)
+        code, out = self.run_tool("fit", job, "--quick")
+        self.assertEqual(code, 0, out)
+        return self.result()["values"]
+
+    def test_a_limit_that_is_never_reached_does_not_move_onto_the_noise(self):
+        def make(k):
+            x = self.random.uniform(0, 60, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=3 * x + self.random.normal(0, 2, 400))
+        for _ in range(8):
+            v = self.limit_job('{"z": np.minimum(cal["C_C"] * u["x"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 3}, {"name": "C_LIMIT", "start": 195}],
+                               {"z": {"channel": "z", "tolerance": 5}})
+            self.assertEqual((v["C_LIMIT"]["value"], v["C_LIMIT"]["flag"]), ([195], ["no effect"]))
+
+    def test_a_limit_curve_that_starts_too_high_is_found(self):
+        def make(k):
+            x, n = self.random.uniform(0, 130, 600), self.random.uniform(0, 30, 600)
+            return dict(time=np.arange(600.0), x=x, n=n, z=np.minimum(2 * x, np.interp(n, X, [220, 220, 200, 180])) + self.random.normal(0, 1, 600))
+        v = self.limit_job('{"z": np.minimum(cal["C_C"] * u["x"], cal.curve("C_CURVE", u["n"]))}', make,
+                           [{"name": "C_C", "start": 1.8}, {"name": "C_CURVE", "x": X, "start": [330, 330, 300, 270]}], {"z": {"channel": "z", "tolerance": 15}})
+        np.testing.assert_allclose(v["C_CURVE"]["value"], [220, 220, 200, 180], rtol=0.01)
+        self.assertAlmostEqual(v["C_C"]["value"][0], 2, delta=0.01)
+
+    def test_a_slow_output_weighs_as_much_as_a_fast_one(self):
+        def make(k):
+            x = self.random.uniform(0, 100, 600)
+            return dict(time=np.arange(600.0), x=x, n=x, z=2 * x + self.random.normal(0, 0.1, 600) + 3, p=np.where(np.arange(600) % 20 == 0, 2 * x, np.nan))
+        v = self.limit_job('{"z": cal["C_C"] * u["x"], "p": cal["C_C"] * u["x"]}', make, [{"name": "C_C", "start": 3}],
+                           {"z": {"channel": "z", "tolerance": 1}, "p": {"channel": "p", "tolerance": 1}})
+        self.assertAlmostEqual(v["C_C"]["value"][0], 2 + 3 * 50 / (2 * 3333), delta=0.003)
+
     def test_data_that_only_some_recordings_have(self):
         for k in range(5):
             x = self.random.uniform(0, 10, 200) + (20 if k % 2 else 0)
@@ -536,7 +571,9 @@ class CalfitTest(unittest.TestCase):
         rows = [[truth(x, y) for x in X] for y in Y]
         self.assertIn("a list per x point", self.run_tool("fit", self.map_job(start=rows))[1])
         for change, words in (({"step_s": "1"}, "step_s has to be"), ({"compare": {"z": "z"}}, "compare.z needs an object"), ({"signals": {"x": {"hold": True}}}, "signals.x needs"),
-                              ({"fit": ["C_MAP", {"name": "C_MAP", "max": 2}]}, "C_MAP is in fit twice"), ({"fit": [{"name": "C_MAP", "min": "1"}]}, "min has to be"), ({"a2l": "no.a2l"}, "no.a2l")):
+                              ({"fit": ["C_MAP", {"name": "C_MAP", "max": 2}]}, "C_MAP is in fit twice"), ({"fit": [{"name": "C_MAP", "min": "1"}]}, "min has to be"), ({"a2l": "no.a2l"}, "no.a2l"),
+                              ({"out": 5}, "out has to be"), ({"recordings": 5}, "recordings has to be"), ({"fit": [{"name": "C_MAP", "x": 5}]}, "x has to be a list"),
+                              ({"fit": [{"name": "C_C", "start": None}]}, "not a number")):
             job = self.map_job()
             job.write_text(json.dumps({**json.loads(job.read_text(encoding="utf-8")), **change}), encoding="utf-8")
             code, out = self.run_tool("fit", job)
@@ -780,6 +817,20 @@ class CalfitTest(unittest.TestCase):
         path.write_text("time\tq\n0\t1,5\n", encoding="utf-16")
         self.assertEqual(calfit.read_csv(path, ["q"], {})["q"][1].tolist(), [1.5])
 
+    def test_nothing_is_made_up_for_a_slow_output_after_a_pause(self):
+        rows = [f"{k},{k},{k * k if k % 60 == 0 else ''}" for k in range(1000) if not 305 <= k < 410]
+        parts = self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}})
+        self.assertEqual([p["t"][0] for p in parts], [0, 420])
+        self.assertEqual([p["start"]["m"] for p in parts], [0, 420 ** 2])
+        for p in parts:
+            np.testing.assert_array_equal(p["t"][np.isfinite(p["m"]["m"])] % 60, 0)
+
+    def test_csv_with_an_open_quote(self):
+        path = self.dir / "one.csv"
+        path.write_text('time;note;q\n0;"ok";1\n1;"abort;1\n2;;1\n3;;1\n', encoding="utf-8")
+        with self.assertRaisesRegex(calfit.JobError, "row 3: a quote is not closed"):
+            calfit.read_csv(path, ["q"], {})
+
     def test_csv_commas(self):
         path = self.dir / "one.csv"
         def read(text):
@@ -820,11 +871,13 @@ class CalfitTest(unittest.TestCase):
             make = lambda name, raw, **conversion: Signal(np.asarray(raw, "u1"), t, name=name, conversion=from_dict(conversion))
             f.append([make("gear", [0] * 10 + [3] * 10, val_0=0, text_0="Neutral", default_addr=from_dict({"a": 1.0, "b": 0.0})),
                       make("temp", [60] * 19 + [255], val_0=255, text_0="SNA", default_addr=from_dict({"a": 1.0, "b": -40.0})),
+                      Signal(np.array([60] * 19 + [255], "u1"), t, name="bare", conversion={"val_0": 255, "text_0": b"SNA"}),
                       make("lost", [255] * 20, val_0=255, text_0="SNA", default_addr=from_dict({"a": 1.0, "b": -40.0}))])
             f.save(self.dir / "a.mf4")
-        v = calfit.read_mf4(self.dir / "a.mf4", ["gear", "temp", "lost"], {"signals": {"g": {"channel": "gear", "hold": True}}, "compare": {}})
+        v = calfit.read_mf4(self.dir / "a.mf4", ["gear", "temp", "lost", "bare"], {"signals": {"g": {"channel": "gear", "hold": True}}, "compare": {}})
         self.assertEqual(v["gear"][1].tolist(), [0] * 10 + [3] * 10)
         self.assertEqual(v["temp"][1][:19].tolist(), [20] * 19)
+        self.assertEqual((v["bare"][1][:19].tolist(), bool(np.isnan(v["bare"][1][19]))), ([60] * 19, True))
         self.assertTrue(np.isnan(v["temp"][1][19]) and np.isnan(v["lost"][1]).all())
 
     def test_two_spellings_of_one_path_are_one_recording(self):
