@@ -368,6 +368,35 @@ class CalfitTest(unittest.TestCase):
                       fit=[{"name": "C_C", "start": 1, "min": 1, "max": 100000}]))
         self.assertAlmostEqual(self.result()["values"]["C_C"]["value"][0], 4000, delta=20)
 
+    def test_an_integer_never_leaves_its_limit_through_rounding(self):
+        text = (self.dir / "ecu.a2l").read_text(encoding="utf-8")
+        (self.dir / "ecu.a2l").write_text(text.replace("COEFFS 0 1000 0 0 0 1", "COEFFS 0 8192 0 0 0 1").replace("CM_RAT 0 1", "CM_RAT 0 7.9998779296875"), encoding="utf-8")
+        gain = calfit.read_a2l(self.dir / "ecu.a2l")[0]["C_R"]
+        self.assertEqual(gain.stored([8.5], gain.lower, gain.upper).tolist(), [7.9998779296875])
+
+    def test_a_start_value_from_the_job_is_one_the_ecu_can_hold(self):
+        self.run_tool("fit", self.line_job({"name": "C_BYTE", "start": 7.3}, model='def predict(u, cal):\n    return {"z": cal["C_BYTE"] * u["x"]}\n'), "--quick")
+        self.assertEqual(self.result()["values"]["C_BYTE"]["start"], [7.5])
+
+    def test_the_length_of_a_value_block_is_checked(self):
+        text = (self.dir / "ecu.a2l").read_text(encoding="utf-8")
+        block = '/begin CHARACTERISTIC C_BLK "" VAL_BLK 0x10 RL_F 0 CM_ID 0 9 NUMBER 5 /end CHARACTERISTIC\n/end MODULE'
+        (self.dir / "ecu.a2l").write_text(text.replace("/end MODULE", block), encoding="utf-8")
+        job = self.line_job({"name": "C_BLK", "start": [1, 1]}, model='def predict(u, cal):\n    return {"z": cal.block("C_BLK", 0) * u["x"]}\n')
+        self.assertIn("2 values, the A2L says 5", self.run_tool("fit", job)[1])
+
+    def test_a_falling_axis_of_a_table_that_is_only_read_is_refused(self):
+        (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nKENNLINIE C_CURVE 3\nST/X 20 10 0\nWERT 1 2 3\nEND\n", encoding="utf-8")
+        model = 'def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]' + "%s}\n"
+        self.assertEqual(self.run_tool("fit", self.line_job({"name": "C_C", "start": 5}, start="a.dcm", model=model % ""))[0], 0)
+        self.assertIn("C_CURVE", self.run_tool("fit", self.line_job({"name": "C_C", "start": 5}, start="a.dcm", model=model % ' + cal.curve("C_CURVE", u["x"])'))[1])
+
+    def test_a_plain_number_as_state_works_with_recordings_of_different_length(self):
+        job = self.line_job({"name": "C_C", "start": 5}, model='def start(u, measured, cal):\n    return {"n": 0.0}\n'
+                            'def step(u, x, cal, dt):\n    return {"n": 0.0}, {"z": cal["C_C"] * u["x"] + x["n"]}\n')
+        self.csv("r0.csv", time=np.arange(50.0), x=np.arange(50.0), z=np.arange(50.0))
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+
     def test_a_kept_start_value_outside_the_a2l_limits_stops_the_fit(self):
         code, text = self.run_tool("fit", self.map_job(start=900))
         self.assertEqual(code, 2)
@@ -442,6 +471,27 @@ class CalfitTest(unittest.TestCase):
         job.write_text(job.read_text(encoding="utf-8").replace('["r3.csv", "r4.csv"]', '"r3.csv"'), encoding="utf-8")
         self.assertIn("r4.csv was held out and scored before", self.run_tool("fit", job)[1])
 
+    def test_a_model_changed_during_the_fit_is_noticed(self):
+        job = self.map_job()
+        with unittest.mock.patch.object(calfit, "ProcessPoolExecutor", side_effect=self.pool_that_edits(self.dir / "model.py")):
+            self.assertIn("changed during the fit", self.run_tool("fit", job, "--quick")[1])
+
+    @staticmethod
+    def pool_that_edits(model):
+        real = calfit.ProcessPoolExecutor
+
+        def make(*args, **kwargs):
+            model.write_text(MAP_MODEL + "# edited\n", encoding="utf-8")
+            return real(*args, **kwargs)
+        return make
+
+    def test_another_job_does_not_replace_the_results(self):
+        job = self.map_job()
+        self.run_tool("fit", job, "--quick")
+        other = self.dir / "other.json"
+        other.write_text(job.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertIn("results of job.json", self.run_tool("fit", other, "--quick")[1])
+
     def test_check_notices_a_changed_fit_recording_and_a_new_fit_clears_old_results(self):
         job = self.map_job()
         self.run_tool("fit", job)
@@ -505,6 +555,41 @@ class CalfitTest(unittest.TestCase):
         self.assertGreater(len(self.recording("time,a,m\n" + rows, {"a": {"channel": "a"}}, step=0.001)[0]["t"]), 1.7e6)
         with self.assertRaisesRegex(calfit.JobError, "stray"):
             self.recording("time,a,m\n" + rows + "\n3000000,1,1", {"a": {"channel": "a"}})
+
+    def test_a_fast_input_stays_in_step_with_a_slow_output(self):
+        for rate in (2, 3, 10):
+            fast = np.arange(0, 400 + 1e-9, 1 / rate)
+            value = np.sin(fast / 7) + fast / 100
+            rows = [f"{t:.9g},{v:.12g},{v if i % rate == 0 else '-'}" for i, (t, v) in enumerate(zip(fast, value))]
+            part = self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}})[0]
+            np.testing.assert_allclose(part["u"]["a"], part["m"]["m"], atol=4e-3)  # half a fast sample of shift gives 0.03
+
+    def test_mf4_states_and_channels_in_two_groups(self):
+        try:
+            from asammdf import MDF, Signal
+        except ImportError:
+            self.skipTest("asammdf is not installed")
+        t = np.arange(20.0)
+        with MDF() as f:
+            f.append([Signal((t > 9).astype("u1"), t, name="gear", conversion={"val_0": 0, "text_0": b"P", "val_1": 1, "text_1": b"D"}), Signal(t, t, name="m")])
+            f.append([Signal(2 * t, t, name="m")])
+            f.save(self.dir / "a.mf4")
+        self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["gear"], None)["gear"][1].tolist(), (t > 9).tolist())
+        with self.assertRaisesRegex(calfit.JobError, 'write the one you want as "0:m"'):
+            calfit.read_mf4(self.dir / "a.mf4", ["m"], None)
+        self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["1:m"], None)["1:m"][1][3], 6)
+
+    def test_names_with_brackets_are_found(self):
+        folder = self.dir / "bench [2024]"
+        folder.mkdir()
+        job = self.map_job()
+        for k in range(5):
+            (self.dir / f"r{k}.csv").rename(folder / f"r[{k}].csv")
+        for name in ("ecu.a2l", "model.py", "job.json"):
+            (self.dir / name).rename(folder / name)
+        moved = folder / job.name
+        moved.write_text(moved.read_text(encoding="utf-8").replace('"r4.csv"', '"r[4].csv"'), encoding="utf-8")
+        self.assertEqual(self.run_tool("fit", moved, "--quick")[0], 0)
 
     def test_a_state_signal_is_held_and_a_fast_signal_is_averaged(self):
         rows = [f"{t / 4},{4 if t > 41 else 3},{(-1) ** t}" for t in range(120)]

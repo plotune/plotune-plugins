@@ -30,12 +30,12 @@ Paths are relative to the job file.
 | `recordings` | One pattern or a list |
 | `check` | The held-out recordings. If it is missing, the script stops and proposes a random fifth to copy into the job. Pick whole recordings that look like real use, before you look at any result |
 | `step_s` | The step time of the ECU function. Faster signals are averaged over a step, slower ones interpolated. A larger step makes trials faster; use the real one for the final fit |
-| `signals` | Model name to channel name. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too |
+| `signals` | Model name to channel name. A name that is in several channel groups of an MF4 file is written with the group: `"2:rpm"`. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too. A state that an MF4 file shows as text comes as its number |
 | `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. An output that is inside it less than half the time rejects the result. `max_error` is optional: one larger error on a held-out recording rejects the result |
 | `fit` | Names, or objects with tighter `min` and `max`, or with `start` (and `x`, `y`) when there is no DCM (the report then says that beating the start values proves little). A MAP's `start` is a list per x point, or one number. Give the axis points the ECU really has: the Calibration panel's import writes the values, not the axes |
 | `time` | The time channel of a CSV, in seconds. Default: the first column |
 | `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half. When every input is held, a hole in the measured output splits the recording too, so set this for an output that is logged rarely |
-| `out` | Result folder of its own. The script stops when an input file or somebody else's files lie in it. Default: `calibration` |
+| `out` | Result folder of its own. The script stops when an input file, somebody else's files or the results of another job lie in it. Default: `calibration` |
 
 Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENTICAL, LINEAR or first-order RAT_FUNC conversion. A COMPU_METHOD that is missing from the A2L is refused. Of several MODULEs the first is read. Values are rounded to what the ECU can store before they are scored.
 

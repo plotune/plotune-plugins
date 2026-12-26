@@ -148,6 +148,10 @@ class Characteristic:
         except (ValueError, OverflowError):
             self.axis_points = []
         self.data_type = layouts.get(tokens[4])
+        self.count = None  # of a VAL_BLK
+        for keyword, most in (("MATRIX_DIM", 3), ("NUMBER", 1)):
+            sizes = [int(t) for t in after(tokens[9:], keyword, most) or [] if t.isdigit()]
+            self.count = int(np.prod(sizes)) if sizes else self.count
         self.read_only = after(tokens, "READ_ONLY", 0) is not None
         unit = after(tokens, "PHYS_UNIT")
         self.unit = str(unit[0]) if unit else self.conversion.unit
@@ -185,7 +189,7 @@ class Characteristic:
         if low > high:
             raise JobError(f"{self.name}: no raw value lies between {lower:g} and {upper:g}")
         out = self.conversion.phys(np.clip(np.rint(raw), low, high)) + 0.0
-        return np.vectorize(lambda v: float(f"{v:.12g}"), otypes=[float])(out)
+        return np.clip(np.vectorize(lambda v: float(f"{v:.12g}"), otypes=[float])(out), lower, upper)
 
 
 def read_a2l(path):
@@ -344,7 +348,15 @@ def read_mf4(path, channels, _time):
     out = {}
     with MDF(str(path)) as f:
         for c in channels:
-            s = f.get(c)
+            group, name = re.fullmatch(r"(?:(\d+):)?(.*)", c, re.S).groups()
+            places = f.channels_db.get(c) or [p for p in f.channels_db.get(name, ()) if group and p[0] == int(group)]
+            if not places:
+                raise JobError(f"no channel {c}")
+            if len(places) > 1:
+                raise JobError(f"{c} is in the channel groups {', '.join(str(g) for g, _ in places)}; write the one you want as \"{places[0][0]}:{name}\"")
+            s = f.get(group=places[0][0], index=places[0][1])
+            if s.samples.dtype.kind not in "fiub":  # a state shown as text: its number
+                s = f.get(group=places[0][0], index=places[0][1], raw=True)
             out[c] = (np.asarray(s.timestamps, float), np.asarray(s.samples, float))
     return out
 
@@ -367,12 +379,17 @@ def on_grid(t, v, grid, step, hold, max_gap):
     if hold:
         return np.where(grid < t[0] - step / 2, np.nan, v[i])
     out = np.interp(grid, t, v)
-    if spacing < 0.75 * step:  # faster than the model's step: the mean of the samples around each step
-        k = np.floor((t - grid[0]) / step + 0.5 + 1e-6).astype(int)
-        here = (k >= 0) & (k < len(grid))
-        n = np.bincount(k[here], minlength=len(grid))
-        total = np.bincount(k[here], v[here], minlength=len(grid))
-        out = np.where(n > 0, total / np.maximum(n, 1), out)
+    if spacing < 0.75 * step:  # faster than the model's step: the mean over the step around each grid time
+        # The window is symmetric, also at the ends. Otherwise this channel would be early or late against a slower one.
+        area = np.concatenate([[0.0], np.cumsum(np.diff(t) * (v[1:] + v[:-1]) / 2)])
+
+        def integral(x):
+            k = np.clip(np.searchsorted(t, x, "right") - 1, 0, len(t) - 1)
+            return area[k] + (x - t[k]) * (v[k] + np.interp(x, t, v)) / 2
+
+        half = np.clip(np.minimum(grid - t[0], t[-1] - grid), 0, step / 2)
+        wide = half > 1e-6 * step
+        out[wide] = (integral(grid[wide] + half[wide]) - integral(grid[wide] - half[wide])) / (2 * half[wide])
     near = np.minimum(np.abs(grid - t[i]), np.abs(grid - t[j]))
     out[(t[j] - t[i] > limit) & (near > step / 2)] = np.nan
     out[(grid < t[0] - step / 2) | (grid > t[-1] + step / 2)] = np.nan
@@ -462,6 +479,7 @@ class Cal:
         shared = {}  # tables with the same axis points share one lookup per step
         axis = lambda points: shared.setdefault(tuple(points), np.asarray(points, float))
         self.axes = {n: (axis(t["x"]), axis(t["y"])) for n, t in tables.items()}
+        self.broken = {n: t["broken"] for n, t in tables.items() if "broken" in t}
         self.recent = []
         self.columns = 1  # how many recordings or samples the current call covers
         self.rows = np.arange(rows)[:, None]
@@ -470,6 +488,8 @@ class Cal:
     def _table(self, name, dimensions):
         if name not in self.v:
             raise JobError(f"the model reads {name}, which is in neither the start DCM nor the job")
+        if name in self.broken:
+            raise JobError(f"the model reads {name}, but {self.broken[name]}")
         if self.v[name].ndim - 1 != dimensions:
             raise JobError(f"{name} has {self.v[name].ndim - 1} axes, the model reads it with {dimensions}")
         return self.v[name]
@@ -609,6 +629,10 @@ class Batch:
                 u = {k: v[t, :alive][None] for k, v in self.u.items()}
                 cal.columns = alive
                 state, y = self._call(self.model.step, u, state, cal, self.dt)
+                try:  # a state may be the same for all of them, or a plain number
+                    state = {k: v if np.shape(v) == (rows, alive) else np.broadcast_to(v, (rows, alive)) for k, v in state.items()}
+                except ValueError as exc:
+                    raise JobError(f"the model returns a state of a wrong shape ({exc}); use only elementwise numpy operations") from exc
                 yield self._checked(y, rows, alive), self.m[:, t, :alive], t
 
     def errors(self, cal):
@@ -651,7 +675,7 @@ class Batch:
             if blocks is not None:
                 np.add.at(blocks, self.block(at, m.shape[1]), np.einsum("onk,ok->kn", J, r))
             held.append((J.transpose(1, 0, 2).reshape(n, -1), r.ravel()))
-            if len(held) >= 64:
+            if len(held) >= 64 or sum(a.size for a, _ in held) > 2e6:
                 flush()
         flush()
         return H, g, total
@@ -787,6 +811,10 @@ class Job:
         self.old_values = False  # whether any start value comes from the ECU's DCM file
         for item in self.items:
             self._item(item)
+        for table in self.tables.values():
+            for axis in {"CURVE": "x", "MAP": "xy"}.get(table["kind"], ""):
+                if not len(table[axis]) or np.any(np.diff(table[axis]) <= 0):
+                    table["broken"] = f"its {axis} axis points in the start DCM are missing or not rising"
         self._recordings()
 
     def _item(self, item):
@@ -806,6 +834,8 @@ class Job:
             if values.size not in (1, int(np.prod(shape))) or 0 in shape:
                 raise JobError(f"{name}: start has {values.size} values, x and y ask for {shape}")
             values = np.full(shape, values.item()) if values.size == 1 else values.reshape(shape)
+            fits = (values >= c.lower) & (values <= c.upper)
+            values = np.where(fits, c.stored(values, c.lower, c.upper), values)  # what the ECU would hold
             self.tables[name] = {"kind": c.kind, "values": values, "x": x, "y": y}
         else:
             self.old_values = True
@@ -822,6 +852,10 @@ class Job:
         for axis, most in zip(("x", "y"), c.axis_points):
             if len(table[axis]) > most:
                 raise JobError(f"{name}: {len(table[axis])} {axis} axis points, the A2L allows {most}; are x and y swapped?")
+            if len(table[axis]) < most:
+                self.notes.append(f"{name}: {len(table[axis])} {axis} axis points, the A2L has room for {most}; the panel refuses the table if the ECU uses more")
+        if c.kind == "VAL_BLK" and c.count and table["values"].size != c.count:
+            raise JobError(f"{name}: {table['values'].size} values, the A2L says {c.count}")
         lower, upper = max(c.lower, item.get("min", -np.inf)), min(c.upper, item.get("max", np.inf))
         if not lower < upper:
             raise JobError(f"{name}: min and max leave no room inside the A2L limits {c.lower:g} to {c.upper:g}")
@@ -833,7 +867,8 @@ class Job:
         patterns = [patterns] if isinstance(patterns, str) else patterns
         out = []
         for pattern in patterns:
-            hits = sorted(glob.glob(str(self.dir / pattern), recursive=True))
+            exact = self.dir / pattern  # a name may contain [ ]
+            hits = [str(exact)] if exact.is_file() else sorted(glob.glob(os.path.join(glob.escape(str(self.dir)), pattern), recursive=True))
             if not hits:
                 raise JobError(f"no recording matches {pattern}")
             out += hits
@@ -858,8 +893,13 @@ class Job:
         for f in inputs:
             if self.out in Path(f).resolve().parents or self.out in Path(os.path.abspath(f)).parents:
                 raise JobError(f"out needs a folder of its own; {Path(f).name} lies in it")
-        if self.out.exists() and any(self.out.iterdir()) and not (self.out / "fit.json").exists():
-            raise JobError(f"{self.out} has files of something else in it; give another out folder")
+        if self.out.exists() and any(self.out.iterdir()):
+            try:
+                owner = json.loads((self.out / "fit.json").read_text(encoding="utf-8")).get("job", self.path.name)
+            except (OSError, ValueError, AttributeError):
+                raise JobError(f"{self.out} has files of something else in it; give another out folder") from None
+            if owner != self.path.name:
+                raise JobError(f"{self.out} has the results of {owner}; give this job another out folder")
         self.hash, owner = {}, {}
         for f in self.fit_files + self.check_files:
             self.hash[f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
@@ -1075,6 +1115,7 @@ def command_fit(args):
     looks = job.looks()
     job.notes += [f"{Path(f).name} was held out and scored before, and is now used for the fit" for f in job.fit_files if job.hash[f] in looks]
     job.clear()
+    digest = job.digest()
     tasks = [(set(), True)] + [(g, False) for g in groups]
     with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(str(job.path),)) as pool:
         _load_worker(str(job.path))
@@ -1089,7 +1130,9 @@ def command_fit(args):
         print(f"note: {note}")
     compare, all_parts = job.j["compare"], _worker["parts"]
     today = Batch(all_parts, _worker["model"], job.j).predict(Cal(job.tables))
-    result = {"digest": job.digest(), "old_values": job.old_values, "fit_recordings": order, "quick": args.quick, "notes": job.notes,
+    if Job(job.path).digest() != digest:
+        raise JobError("the job, the model, the A2L, the start DCM or a recording changed during the fit; run fit again")
+    result = {"job": job.path.name, "digest": digest, "old_values": job.old_values, "fit_recordings": order, "quick": args.quick, "notes": job.notes,
               "check_recordings": [Path(f).name for f in job.check_files],
               "seconds": float(sum(len(p["t"]) for p in all_parts) * job.j["step_s"]),
               "today": score(all_parts, today, compare), "fit": score(all_parts, whole["predicted"], compare),
@@ -1212,7 +1255,7 @@ def command_check(args):
     folder.mkdir(exist_ok=True)
     result["curves"] = []
     for p in parts:
-        columns = {"time": p["t"], **p["u"]}
+        columns = {"time": p["t"], **{f"{k}.input" if k == "time" else k: v for k, v in p["u"].items()}}
         for o in compare:
             columns.update({f"{o}.measured": p["m"][o], f"{o}.fitted": now[p["name"]][o], f"{o}.start_values": before[p["name"]][o]})
         part = p["name"][len(p["file"]):].replace("#", "-part")
