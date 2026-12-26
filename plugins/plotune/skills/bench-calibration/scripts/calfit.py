@@ -145,7 +145,7 @@ class Characteristic:
             self.lower = self.upper = np.nan
         try:
             self.axis_points = [int(number(t[3])) for k, t, _ in children if k == "AXIS_DESCR" and len(t) > 3]  # at most
-        except ValueError:
+        except (ValueError, OverflowError):
             self.axis_points = []
         self.data_type = layouts.get(tokens[4])
         self.read_only = after(tokens, "READ_ONLY", 0) is not None
@@ -226,7 +226,7 @@ def read_dcm(path):
         if tag in DCM_KINDS and len(words) > 1:
             if current:
                 raise JobError(f"{path}: {current['name']} has no END")
-            current = {"name": words[1], "kind": DCM_KINDS[tag], "sizes": [int(w) for w in words[2:] if w.isdigit()],
+            current = {"name": words[1], "kind": DCM_KINDS[tag], "sizes": [int(w) for w in " ".join(words[2:]).replace("@", " ").split() if w.isdigit()],
                        "x": [], "y": [], "values": []}
         elif current is None:
             continue
@@ -398,7 +398,7 @@ def load_recording(path, job):
         start = min(np.nanmin(data[c][0]) for c in timed)
         end = max(np.nanmax(data[c][0]) for c in timed)
         step = job["step_s"]
-        if (end - start) / step > 5e7:
+        if (end - start) / step > min(5e7, max(1e6, 100 * max(len(t) for t, _ in data.values()))):
             raise JobError(f"its times run from {start:.10g} to {end:.10g} s; is there a stray time stamp?")
         grid = start + step * np.arange(int(np.floor((end - start) / step + 1e-6)) + 1)
         take = lambda s: on_grid(*data[s["channel"]], grid, step, s.get("hold", False), job.get("max_gap_s"))
@@ -411,8 +411,10 @@ def load_recording(path, job):
     good = np.all([np.isfinite(v) for v in u.values()], axis=0)
     # A held input never shows a hole, so where nothing else was logged the recording is split as well.
     logged = [u[k] for k, s in job["signals"].items() if not s.get("hold")] + [m[k] for k, s in job["compare"].items() if not s.get("hold")]
-    if logged:
-        good &= np.any([np.isfinite(v) for v in logged], axis=0)
+    if not logged:
+        every = np.unique(np.concatenate([t[np.isfinite(t) & np.isfinite(v)] for t, v in data.values()]))
+        logged = [on_grid(every, np.zeros(len(every)), grid, step, False, job.get("max_gap_s"))]
+    good &= np.any([np.isfinite(v) for v in logged], axis=0)
     ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
     parts, i, name = [], 0, Path(path).name
     while i < len(grid):
@@ -431,9 +433,13 @@ def load_recording(path, job):
     notes = []
     for c in sorted({s["channel"] for s in used if s.get("hold")}):
         t, v = data[c]
-        last = t[np.isfinite(t) & np.isfinite(v)].max()
-        if grid[-1] - last > 0.1 * (grid[-1] - grid[0]):
-            notes.append(f"{name}: {c} has no value after {last:.10g} s and was held to the end; right only if it is logged on change")
+        t = t[np.isfinite(t) & np.isfinite(v)]
+        whole, usual = grid[-1] - grid[0], np.median(np.diff(t)) if len(t) > 1 else np.inf
+        holes = np.diff(np.append(t, max(grid[-1], t[-1])))
+        k = int(np.argmax(holes))
+        if holes[k] > 0.05 * whole and holes[k] > 20 * usual or holes[-1] > 0.1 * whole:
+            k = k if holes[k] > 20 * usual else len(holes) - 1
+            notes.append(f"{name}: {c} has no value for {holes[k]:.10g} s after {t[k]:.10g} s and was held; right only if it is logged on change")
     if kept > 0.98:
         return parts, kept, "; ".join(notes) or None
     named = [*((s["channel"], u[k]) for k, s in job["signals"].items()), *((s["channel"], m[k]) for k, s in job["compare"].items())]
@@ -556,6 +562,7 @@ class Batch:
             self.m = np.stack([np.concatenate([p["m"][o] for p in self.parts]) for o in self.outputs])
             self.owner = (np.repeat(part_owner, self.lengths), len(files))
         self.samples = int(self.lengths.sum())
+        self.wider = {}  # {cell: factor} for values whose effect drowns in rounding with the usual difference step
         for v in [*self.u.values(), self.m]:
             v.flags.writeable = False  # a model that changes its inputs in place gets an error, not changed recordings
 
@@ -623,9 +630,8 @@ class Batch:
         """Gauss-Newton matrix and gradient from finite differences, all parameters in one run.
 
         `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording."""
+        h = self._steps(tables, free, p, lower, upper)
         n = len(free)
-        h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
-        h = np.where(p + h > upper, -h, h)
         cal = Cal(tables, free, np.vstack([p, p + np.diag(h)]))
         H, g, total, held = np.zeros((n, n)), np.zeros(n), 0.0, []
 
@@ -649,6 +655,36 @@ class Batch:
                 flush()
         flush()
         return H, g, total
+
+    def _steps(self, tables, free, p, lower, upper):
+        """The finite-difference steps. One that changes no output visibly is widened: beside a pressure of 1e5 Pa
+        the effect of a tiny step is lost in rounding, and the value would look as if it did nothing."""
+        base = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
+        most = np.maximum(base, 0.01 * (upper - lower))
+        size = lambda: np.minimum(base * [self.wider.get(cell, 1.0) for cell in free], most)
+        signed = lambda h: np.where(p + h > upper, -h, h)
+        look = [k for k, cell in enumerate(free) if cell not in self.wider]
+        while look:
+            h = signed(size())
+            shifted = np.repeat(p[None], len(look) + 1, 0)
+            shifted[np.arange(len(look)) + 1, look] += h[look]
+            change, scale = np.zeros((len(self.outputs), len(look))), np.zeros(len(self.outputs))
+            for y, m, _ in self.run(Cal(tables, free, shifted)):
+                change = np.maximum(change, np.abs(y[:, 1:] - y[:, :1]).max(2))
+                scale = np.maximum(scale, np.abs(y[:, 0]).max(1))
+            seen = (change / np.maximum(scale, 1e-300)[:, None]).max(0)
+            again = []
+            for k, effect in zip(look, seen):
+                factor = self.wider.get(free[k], 1.0)
+                if not np.isfinite(effect):  # too wide: the model blew up
+                    self.wider[free[k]] = max(factor / 100, 1.0)
+                else:
+                    self.wider[free[k]] = factor
+                    if effect < 1e-9 and size()[k] < most[k] and factor < 1e20:
+                        self.wider[free[k]] = factor * 100
+                        again.append(k)
+            look = again
+        return signed(size())
 
     def predict(self, cal):
         """{part name: {output: values}} for the first candidate."""
@@ -823,8 +859,13 @@ class Job:
         names = [Path(f).name for f in self.fit_files + self.check_files]
         if len(set(names)) != len(names):
             raise JobError("two recordings have the same file name")
-        if self.out in self.dir.parents or self.out == self.dir or any(self.out in Path(f).resolve().parents for f in self.fit_files + self.check_files):
-            raise JobError("out needs a folder of its own, without recordings in it")
+        inputs = [self.path, self.model_path, self.dir / self.j["a2l"], *([self.dir / self.j["start"]] if self.j.get("start") else []),
+                  *self.fit_files, *self.check_files]
+        for f in inputs:
+            if self.out in Path(f).resolve().parents or self.out in Path(os.path.abspath(f)).parents:
+                raise JobError(f"out needs a folder of its own; {Path(f).name} lies in it")
+        if self.out.exists() and any(self.out.iterdir()) and not (self.out / "fit.json").exists():
+            raise JobError(f"{self.out} has files of something else in it; give another out folder")
         self.hash, owner = {}, {}
         for f in self.fit_files + self.check_files:
             self.hash[f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
@@ -871,7 +912,7 @@ class Job:
         """Removes the results of an earlier check, so that they are never taken for the current ones."""
         try:
             curves = json.loads((self.out / "result.json").read_text(encoding="utf-8"))["curves"]
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             curves = []
         for old in ("calibration.dcm", "calibration-rejected.dcm", "report.md", *(f"check/{Path(c).name}" for c in curves), "result.json"):
             (self.out / old).unlink(missing_ok=True)
@@ -1085,7 +1126,7 @@ def command_fit(args):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
                 flags[index] = "unsettled"
-            if any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
+            if moves[index] < upper - lower and any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
                 flags[index] = "at limit"
         result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
     job.out.mkdir(parents=True, exist_ok=True)
@@ -1163,7 +1204,7 @@ def command_check(args):
         if now_o["no_number"]:
             failed.append(f"the model gives no number for {o} in {now_o['no_number']} samples, first in {now_o['worst_in']} at {now_o['worst_at_s']:.10g} s")
         elif now_o["inside"] < 0.5:
-            failed.append(f"{o} is inside its tolerance of {s['tolerance']:g} {s['unit']} only {100 * now_o['inside']:.0f}% of the time")
+            failed.append(f"{o} is inside its tolerance of {s['tolerance']:g} {s['unit']} only {100 * now_o['inside']:.1f}% of the time")
         if "max_error" in s and result["check"][o]["worst"] > s["max_error"]:
             failed.append(f"{o} is off by {result['check'][o]['worst']:.3g} {s['unit']} at worst, the limit is {s['max_error']:g}")
     result["failed"] = failed
@@ -1182,6 +1223,8 @@ def command_check(args):
             columns.update({f"{o}.measured": p["m"][o], f"{o}.fitted": now[p["name"]][o], f"{o}.start_values": before[p["name"]][o]})
         part = p["name"][len(p["file"]):].replace("#", "-part")
         curve = (p["file"][:-4] if p["file"].lower().endswith(".csv") else p["file"]) + part + ".csv"
+        while (folder / curve).exists():
+            curve = curve[:-4] + "_.csv"
         result["curves"].append(curve)
         np.savetxt(folder / curve, np.stack(list(columns.values()), 1), delimiter=",",
                    header=",".join(columns), comments="", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))

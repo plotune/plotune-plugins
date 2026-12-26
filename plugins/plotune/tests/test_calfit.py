@@ -131,7 +131,7 @@ class CalfitTest(unittest.TestCase):
                     calfit.read_dcm(self.dir / "a.dcm")
 
     def test_a_matrix_block_can_be_read(self):
-        (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nFESTWERTEBLOCK B 3 @ 2\nWERT 1 2 3\nWERT 4 5 6\nEND\n", encoding="utf-8")
+        (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nFESTWERTEBLOCK B 3 @2\nWERT 1 2 3\nWERT 4 5 6\nEND\n", encoding="utf-8")
         self.assertEqual(calfit.read_dcm(self.dir / "a.dcm")["B"]["values"].size, 6)
 
     def test_a2l_oddities_that_do_not_matter_are_passed_over(self):
@@ -299,13 +299,53 @@ class CalfitTest(unittest.TestCase):
 
     def test_results_never_touch_other_files(self):
         self.assertIn("folder of its own", self.run_tool("fit", self.map_job(out="."))[1])
-        other = self.dir / "calibration/check/mine.csv"
+        job = self.map_job()
+        other = self.dir / "calibration/check/r4.csv"
         other.parent.mkdir(parents=True)
         other.write_text("mine", encoding="utf-8")
-        job = self.map_job()
-        for command in ("fit", "check", "fit"):
+        self.assertIn("something else", self.run_tool("fit", job)[1])
+        other.rename(self.dir / "mine.csv")
+        other.parent.rmdir()
+        self.run_tool("fit", job)
+        other.parent.mkdir()
+        (self.dir / "mine.csv").rename(other)
+        for command in ("check", "fit"):
             self.run_tool(command, job)
-        self.assertEqual([p.name for p in other.parent.iterdir()], ["mine.csv"])
+        self.assertEqual([(p.name, p.read_text(encoding="utf-8")) for p in other.parent.iterdir()], [("r4.csv", "mine")])
+
+    def test_the_last_result_cannot_be_the_start_file_in_the_same_folder(self):
+        job = self.map_job()
+        self.run_tool("fit", job)
+        self.run_tool("check", job)
+        dcm = self.dir / "calibration/calibration.dcm"
+        job.write_text(job.read_text(encoding="utf-8").replace('"a2l"', '"start": "calibration/calibration.dcm", "a2l"'), encoding="utf-8")
+        self.assertIn("calibration.dcm lies in it", self.run_tool("fit", job)[1])
+        self.assertTrue(dcm.exists())
+
+    def test_a_small_effect_on_a_large_output_is_not_lost_in_rounding(self):
+        text = (self.dir / "ecu.a2l").read_text(encoding="utf-8")
+        (self.dir / "ecu.a2l").write_text(text.replace("CM_ID 1 1000000", "CM_ID 0 1e8"), encoding="utf-8")
+        for k in range(5):
+            q, w = self.random.uniform(0, 2e-4, 400), self.random.uniform(0, 1, 400)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), q=q, w=w, z=101325 + 1e6 * q + 300 * w)
+        self.run_tool("fit", self.job('def predict(u, cal):\n    return {"z": 101325 + cal["C_C"] * u["q"] + 1000 * cal["C_R"] * u["w"]}\n',
+                      step_s=1.0, signals={"q": "q", "w": "w"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 150}},
+                      fit=[{"name": "C_C", "start": 0}, {"name": "C_R", "start": 0.1}]))
+        values = self.result()["values"]
+        self.assertAlmostEqual(values["C_C"]["value"][0], 1e6, delta=2e4)
+        self.assertAlmostEqual(values["C_R"]["value"][0], 0.3, delta=0.002)
+
+    def test_a_heater_that_starts_at_zero_in_equilibrium_is_fitted(self):
+        for k in range(4):
+            t = [293.0]
+            for i in range(1199):
+                t.append(t[-1] + (4000 * (i % 400 < 200) - 50 * (t[-1] - 293)) / 5e5)
+            self.csv(f"r{k}.csv", time=np.arange(1200.0), on=(np.arange(1200) % 400 < 200).astype(float), t=np.array(t) + self.random.normal(0, 0.001, 1200) * (np.arange(1200) > 0))
+        self.run_tool("fit", self.job('def start(u, measured, cal):\n    return {"t": measured["t"]}\ndef step(u, x, cal, dt):\n'
+                      '    return {"t": x["t"] + dt * (cal["C_C"] * u["on"] - 50 * (x["t"] - 293)) / 5e5}, x\n',
+                      step_s=1.0, signals={"on": "on"}, check="r3.csv", compare={"t": {"channel": "t", "tolerance": 1}},
+                      fit=[{"name": "C_C", "start": 1, "min": 1, "max": 100000}]))
+        self.assertAlmostEqual(self.result()["values"]["C_C"]["value"][0], 4000, delta=20)
 
     def test_a_kept_start_value_outside_the_a2l_limits_stops_the_fit(self):
         code, text = self.run_tool("fit", self.map_job(start=900))
@@ -428,6 +468,16 @@ class CalfitTest(unittest.TestCase):
         rows = [f"{t},{ {0: 1, 10: 2, 150: 3}.get(t, '')},1" for t in range(200)]
         part = self.recording("time,gear,m\n" + "\n".join(rows), {"gear": {"channel": "gear", "hold": True}})[0]
         self.assertEqual((len(part["t"]), part["u"]["gear"][149], part["u"]["gear"][199]), (200, 2, 3))
+
+    def test_holes_of_a_held_signal_are_mentioned_and_split_when_nothing_else_is_logged(self):
+        path = self.dir / "one.csv"
+        rows = [f"{t},{'' if 200 <= t < 400 else 1},{t}" for t in range(600)]
+        path.write_text("time,i,m\n" + "\n".join(rows), encoding="utf-8")
+        job = {"step_s": 1.0, "signals": {"i": {"channel": "i", "hold": True}}, "compare": {"m": {"channel": "m"}}}
+        self.assertIn("i has no value for 201 s after 199 s", calfit.load_recording(path, job)[2])
+        path.write_text("time,i,m\n" + "\n".join(row for k, row in enumerate(rows) if not 200 <= k < 400), encoding="utf-8")
+        job["compare"]["m"]["hold"] = True
+        self.assertEqual(len(calfit.load_recording(path, job)[0]), 2)
 
     def test_a_state_signal_is_held_and_a_fast_signal_is_averaged(self):
         rows = [f"{t / 4},{4 if t > 41 else 3},{(-1) ** t}" for t in range(120)]

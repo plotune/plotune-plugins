@@ -34,8 +34,8 @@ Paths are relative to the job file.
 | `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. An output that is inside it less than half the time rejects the result. `max_error` is optional: one larger error on a held-out recording rejects the result |
 | `fit` | Names, or objects with tighter `min` and `max`, or with `start` (and `x`, `y`) when there is no DCM (the report then says that beating the start values proves little). A MAP's `start` is a list per x point, or one number. Give the axis points the ECU really has: the Calibration panel's import writes the values, not the axes |
 | `time` | The time channel of a CSV, in seconds. Default: the first column |
-| `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half |
-| `out` | Result folder of its own, without recordings in it. Default: `calibration` |
+| `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half. When every input is held, a hole in the measured output splits the recording too, so set this for an output that is logged rarely |
+| `out` | Result folder of its own. The script stops when an input file or somebody else's files lie in it. Default: `calibration` |
 
 Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENTICAL, LINEAR or first-order RAT_FUNC conversion. A COMPU_METHOD that is missing from the A2L is refused. Of several MODULEs the first is read. Values are rounded to what the ECU can store before they are scored.
 
