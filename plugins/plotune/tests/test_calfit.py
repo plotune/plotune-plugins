@@ -7,6 +7,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -449,6 +450,8 @@ class CalfitTest(unittest.TestCase):
                                       signals={"x": "x"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_CURVE", **item}]))
             self.assertEqual(code, wanted, out)
         self.assertIn("differs from the start DCM", out)
+        self.dir.joinpath("job.json").write_text(self.dir.joinpath("job.json").read_text(encoding="utf-8").replace('"x": [0, 5, 20, 30]', '"start": 5'), encoding="utf-8")
+        self.assertEqual(self.run_tool("fit", self.dir / "job.json")[0], 0)
 
     def test_the_epk_is_written_unchanged(self):
         path = self.dir / "epk.a2l"
@@ -607,6 +610,51 @@ class CalfitTest(unittest.TestCase):
         code, out = self.run_tool("check", job)
         self.assertEqual(code, 0, out)
         self.assertIn("not measured", (self.dir / "calibration/report.md").read_text(encoding="utf-8"))
+
+    def test_a_helper_cell_that_is_only_seen_with_its_neighbour(self):
+        def make(k):
+            x = self.random.permutation(np.repeat([10.05, 20.05], 300))
+            return dict(time=np.arange(600.0), x=x, n=x, z=0.2 * x + self.random.normal(0, 0.05, 600))
+        v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"])}', make, [{"name": "C_CURVE", "x": X, "start": [0, 1.6, 3.2, 4.8]}], {"z": {"channel": "z", "tolerance": 1}})["C_CURVE"]
+        self.assertAlmostEqual(v["value"][2], 4, delta=0.03)
+        self.assertEqual(v["flag"][2:], ["", "kept"])
+        self.assertLess(v["plus_minus"][2], 0.05)
+
+    def test_a_map_under_a_limit_curve(self):
+        x_axis, y_axis = [0, 10, 20, 30], [0, 50, 100]
+        true = np.array([[20 * i + 0.9 * y for y in y_axis] for i in range(1, 5)])
+        for scale, limit in ((0.7, 0.5), (0.5, 0.5)):
+            def make(k):
+                x, n = self.random.uniform(0, 30, 1500), self.random.uniform(0, 100, 1500)
+                (table,) = [calfit.Cal({"M": {"kind": "MAP", "values": true, "x": x_axis, "y": y_axis}})]
+                table.columns = 1500
+                z = np.minimum(table.map("M", x[None], n[None])[0], np.interp(x, x_axis, [90, 110, 120, 105]))
+                return dict(time=np.arange(1500.0), x=x, n=n, z=z + self.random.normal(0, 1, 1500))
+            v = self.limit_job('{"z": np.minimum(cal.map("C_MAP", u["x"], u["n"]), cal.curve("C_CURVE", u["x"]))}', make,
+                               [{"name": "C_MAP", "x": x_axis, "y": y_axis, "start": (scale * true).tolist()}, {"name": "C_CURVE", "x": x_axis, "start": [limit * v for v in (90, 110, 120, 105)]}],
+                               {"z": {"channel": "z", "tolerance": 3}})
+            self.assertLess(self.result()["fit"]["z"]["mse"], 1.1)
+
+    def test_an_idle_value_does_not_unsettle_the_others(self):
+        def make(k):
+            x, n = self.random.uniform(0, 100, 500), self.random.uniform(0, 80, 500)
+            return dict(time=np.arange(500.0), x=x, n=n, z=3 * x + self.random.normal(0, 1, 500))
+        v = self.limit_job('{"z": cal["C_C"] * u["x"] + np.where(u["n"] > 90, cal["C_LIMIT"], 0)}', make, [{"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 5}], {"z": {"channel": "z", "tolerance": 3}})
+        self.assertEqual((v["C_C"]["flag"], v["C_LIMIT"]["flag"]), ([""], ["no effect"]))
+
+    def test_no_number_where_nothing_was_measured_changes_no_mark(self):
+        def make(k):
+            x = np.where(np.arange(500) < 10, 0, self.random.uniform(1, 100, 500))
+            return dict(time=np.arange(500.0), x=x, n=x, z=np.where(x > 0, 100 * x / np.maximum(x + np.where(x > 70, 9, 4), 1), np.nan))
+        v = self.limit_job('{"z": 100 * u["x"] / np.where(u["x"] > 0, u["x"] + np.where(u["x"] > cal["C_LIMIT"], 9, 4), 0)}', make, [{"name": "C_LIMIT", "start": 60}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertEqual(v["C_LIMIT"]["flag"], ["not smooth"])
+
+    def test_a_limit_curve_alone_that_starts_too_high(self):
+        def make(k):
+            x, n = self.random.uniform(0, 130, 600), self.random.uniform(0, 30, 600)
+            return dict(time=np.arange(600.0), x=x, n=n, z=np.minimum(2 * x, np.interp(n, X, [220, 220, 200, 180])) + self.random.normal(0, 1, 600))
+        v = self.limit_job('{"z": np.minimum(2 * u["x"], cal.curve("C_CURVE", u["n"]))}', make, [{"name": "C_CURVE", "x": X, "start": [330, 330, 300, 270]}], {"z": {"channel": "z", "tolerance": 15}})
+        np.testing.assert_allclose(v["C_CURVE"]["value"], [220, 220, 200, 180], rtol=0.01)
 
     def test_data_that_only_some_recordings_have(self):
         for k in range(5):
@@ -894,7 +942,7 @@ class CalfitTest(unittest.TestCase):
             calfit.read_csv(path, ["q"], {})
 
     def test_two_missing_samples_are_a_hole_everywhere(self):
-        for step, every, gone in ((0.1, 0.1, 2), (0.5, 0.5, 2), (1.0, 0.1, 29), (0.5, 0.1, 3)):
+        for step, every, gone in ((0.1, 0.1, 2), (0.5, 0.5, 2), (1.0, 0.1, 29), (0.2, 0.1, 3)):
             for at in range(300, 340):
                 rows = [f"{k * every:.10g},{k},{ {0: 1, 800: 2}.get(k, '')},{k}" for k in range(1000) if not at <= k < at + gone]
                 parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, step=step)
@@ -926,6 +974,25 @@ class CalfitTest(unittest.TestCase):
         for text in ('"a\\' * 20000, "/* " * 20000):
             with self.assertRaisesRegex(calfit.JobError, "does not end"):
                 calfit.a2l_blocks(text)
+
+    def test_bursts_and_many_dropouts(self):
+        signals = {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}
+        rows = [f"{k // 10 / 10 + (k % 10) * 1e-4:.4f},{k},{1 if k == 0 else ''},1" for k in range(3000)]
+        self.assertEqual(len(self.recording("time,a,gear,m\n" + "\n".join(rows), signals, step=0.25)), 1)
+        rows = [f"{k / 100:.2f},{k},{1 if k % 3000 == 10 else ''},1" for k in range(200000) if k % 50 > 5]
+        begun = time.monotonic()
+        self.recording("time,a,gear,m\n" + "\n".join(rows), signals, step=0.01)
+        self.assertLess(time.monotonic() - begun, 5)
+
+    def test_csv_values_of_old_windows_tools(self):
+        path = self.dir / "one.csv"
+        path.write_text("time,x,y\n0,1,2\n1,2,-1.#IND\n2,3,1.#QNAN\n3,#N/A,4\n", encoding="utf-8")
+        v = calfit.read_csv(path, ["x", "y"], {})
+        np.testing.assert_array_equal(v["y"][1], [2, np.nan, np.nan, 4])
+
+    def test_the_mean_with_unix_time(self):
+        t = 1.8e9 + np.arange(5000) / 1000
+        self.assertLess(np.abs(calfit.on_grid(t, np.full(5000, 1000.0), 1.8e9 + np.arange(400) / 100, 0.01, False, None) - 1000).max(), 1e-6)
 
     def test_csv_commas(self):
         path = self.dir / "one.csv"
