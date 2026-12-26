@@ -46,7 +46,7 @@ Do not guess 4 or 5 silently. State what you assumed.
 | Mark | Meaning | What to do |
 |---|---|---|
 | kept | Fewer than 20 samples, or only one recording, depend on this table cell: nobody drove there twice, or it is a limit that was not reached. It has its start value | Record that operating point in two recordings, or accept the old value. Look for a jump next to fitted cells |
-| not settled | Other recordings give a clearly different value, or two values trade off against each other | Do not read it as a physical constant. Fix one of the two at a known value |
+| not settled | ± is more than a quarter of the value: other recordings give a clearly different one, or two values trade off against each other | Do not read it as a physical constant. Fix one of the two at a known value |
 | not cross-checked | Too little data is left for this value once some recordings are left out, so nothing confirms it | Record that operating point again |
 | not smooth | The model switches or rounds with this value (a threshold in `numpy.where`, `numpy.round`). The search can stop at a wrong place, and its ± is too small | Leave rounding out of the model. For a threshold, try several start values and compare the cross-validated errors |
 | no effect | No output reacts to this value where it stands: a limit that is never reached, a threshold outside the data. Other values may have taken over its part | Record a point that reaches it, or try other start values |

@@ -574,6 +574,40 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": u["x"] > cal["C_LIMIT"]}', make, [{"name": "C_LIMIT", "start": 80}], {"z": {"channel": "z", "tolerance": 0.5}})
         self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 70, delta=0.5)
 
+    def test_a_kept_cell_does_not_bend_its_neighbour(self):
+        def make(k):
+            x = self.random.uniform(0, 30 if k == 0 else 20, 1000)
+            return dict(time=np.arange(1000.0), x=x, n=x, z=20 + 4 * x + self.random.normal(0, 0.5, 1000))
+        v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"])}', make, [{"name": "C_CURVE", "x": X, "start": [40, 120, 200, 280]}], {"z": {"channel": "z", "tolerance": 5}})
+        np.testing.assert_allclose(v["C_CURVE"]["value"][:3], [20, 60, 100], atol=0.3)
+        self.assertEqual((v["C_CURVE"]["value"][3], v["C_CURVE"]["flag"][3]), (280, "kept"))
+
+    def test_a_state_may_be_true_or_false_and_a_time_counted_in_steps(self):
+        for k in range(6):
+            x = np.repeat(self.random.uniform(0, 100, 100), self.random.integers(1, 12, 100))
+            n, z = 0, []
+            for a in x:
+                n = n + 1 if a > 50 else 0
+                z.append(20.0 if n > 5 else 0)
+            self.csv(f"r{k}.csv", time=np.arange(float(len(x))), x=x, z=np.array(z) + self.random.normal(0, 0.5, len(x)))
+        model = 'import numpy as np\ndef start(u, measured, cal):\n    return {"on": u["x"] > 50, "n": 0 * u["x"]}\ndef step(u, x, cal, dt):\n    on = (u["x"] > 50) | (x["on"] & False)\n    n = np.where(on, x["n"] + dt, 0)\n    return {"on": on, "n": n}, {"z": np.where(n > cal["C_C"], 20.0, 0)}\n'
+        code, out = self.run_tool("fit", self.job(model, step_s=1.0, signals={"x": "x"}, check="r5.csv", compare={"z": {"channel": "z", "tolerance": 2}}, fit=[{"name": "C_C", "start": 2.5}]))
+        self.assertEqual(code, 0, out)
+        v = self.result()["values"]["C_C"]
+        self.assertTrue(5 <= v["value"][0] < 6)
+        self.assertEqual(v["flag"], ["not smooth"])
+
+    def test_a_part_without_a_sample_of_a_slow_output(self):
+        for k in range(5):
+            rows = [f"{n / 10},{n % 7},{2 * (n % 7) if n % 50 == 0 else ''},{3 * (n % 7) if n % 50 == 20 else ''}" for n in range(1000 + k) if not (k == 4 and 40 < n < 140)]
+            (self.dir / f"r{k}.csv").write_text("time,x,a,b\n" + "\n".join(rows) + "\n", encoding="utf-8")
+        job = self.job('def predict(u, cal):\n    return {"a": cal["C_C"] * u["x"], "b": 1.5 * cal["C_C"] * u["x"]}\n', step_s=0.1, signals={"x": "x"}, check="r4.csv",
+                       compare={o: {"channel": o, "tolerance": 1} for o in "ab"}, fit=[{"name": "C_C", "start": 3}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        code, out = self.run_tool("check", job)
+        self.assertEqual(code, 0, out)
+        self.assertIn("not measured", (self.dir / "calibration/report.md").read_text(encoding="utf-8"))
+
     def test_data_that_only_some_recordings_have(self):
         for k in range(5):
             x = self.random.uniform(0, 10, 200) + (20 if k % 2 else 0)
@@ -860,7 +894,7 @@ class CalfitTest(unittest.TestCase):
             calfit.read_csv(path, ["q"], {})
 
     def test_two_missing_samples_are_a_hole_everywhere(self):
-        for step, every, gone in ((0.1, 0.1, 2), (0.5, 0.5, 2), (1.0, 0.1, 29)):
+        for step, every, gone in ((0.1, 0.1, 2), (0.5, 0.5, 2), (1.0, 0.1, 29), (0.5, 0.1, 3)):
             for at in range(300, 340):
                 rows = [f"{k * every:.10g},{k},{ {0: 1, 800: 2}.get(k, '')},{k}" for k in range(1000) if not at <= k < at + gone]
                 parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, step=step)
@@ -873,6 +907,25 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(calfit.read_csv(path, ["q"], {})["q"][1].tolist(), [1, 2])
         path.write_text("time\tnote\tq\n0\trows 3,4\t1,200\n", encoding="utf-8")
         self.assertIn("decimal comma", calfit.read_csv(path, ["q"], {})[None])
+
+    def test_time_units_and_thousands_points(self):
+        path = self.dir / "one.csv"
+        for head, units in (("Time (milliseconds)", ""), ("time_msecs", ""), ("Zeit [Minuten]", ""), ("time", "Milliseconds;-\n"), ("time", "ms;-\n"), ("time_ms", "x;-\n")):
+            path.write_text(f"{head};q\n{units}0;1\n", encoding="utf-8")
+            with self.assertRaisesRegex(calfit.JobError, "has to be in seconds"):
+                calfit.read_csv(path, ["q"], {})
+        for head in ("time", "t_s", "Time (seconds)", "times", "Zeit in s"):
+            path.write_text(f"{head};q\ns;-\n0;950\n1;1.600\n", encoding="utf-8")
+            self.assertIn("1.600", calfit.read_csv(path, ["q"], {})[None])
+        path.write_text("time;q\n0;950\n1;1.600\n2;0.5\n", encoding="utf-8")
+        self.assertNotIn(None, calfit.read_csv(path, ["q"], {}))
+        path.write_text("time,a,m\n" + "\n".join(f"{500 * k},1,1" for k in range(20)), encoding="utf-8")
+        self.assertIn("is the time in seconds", calfit.load_recording(path, {"step_s": 0.5, "signals": {"a": {"channel": "a"}}, "compare": {"m": {"channel": "m"}}})[2])
+
+    def test_an_a2l_that_does_not_end_is_refused_quickly(self):
+        for text in ('"a\\' * 20000, "/* " * 20000):
+            with self.assertRaisesRegex(calfit.JobError, "does not end"):
+                calfit.a2l_blocks(text)
 
     def test_csv_commas(self):
         path = self.dir / "one.csv"

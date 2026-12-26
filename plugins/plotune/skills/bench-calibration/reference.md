@@ -74,7 +74,7 @@ def step(u, x, cal, dt):
 
 `step` never sees the measured outputs, so the model cannot copy them.
 
-**Fix one value of every group that only acts as a ratio.** In the example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
+**Fix one value of every group that only acts as a ratio or a sum.** In the torque example, any curve over speed can move from `TQ_Friction` into `TQ_Map`, so fit only one of the two. In the thermal example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
 
 ## Results, in the `out` folder
 
