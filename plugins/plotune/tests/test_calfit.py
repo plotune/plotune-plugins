@@ -156,7 +156,7 @@ class CalfitTest(unittest.TestCase):
         np.testing.assert_allclose(fitted[:3], want[:3], atol=0.2)
         self.assertEqual(fitted[3].tolist(), [7, 7, 7])  # no recording went above x = 20
         report = (out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("3 of 12 cells too few samples depend on it", report)
+        self.assertIn("3 of 12 cells fewer than 20 samples or only one recording depend on it", report)
         self.assertIn("**ACCEPTED**", report)
         self.assertIn("proves little", report)  # the start values are made up in the job
         self.assertTrue((out / "check/r4.csv").exists())
@@ -547,6 +547,33 @@ class CalfitTest(unittest.TestCase):
                            {"z": {"channel": "z", "tolerance": 1}, "p": {"channel": "p", "tolerance": 1}})
         self.assertAlmostEqual(v["C_C"]["value"][0], 2 + 3 * 50 / (2 * 3333), delta=0.003)
 
+    def test_a_rarely_seen_cell_that_trades_off_is_marked(self):
+        def make(k):
+            x, n = self.random.uniform(0, 100, 2000), self.random.uniform(0, 25, 2000)
+            return dict(time=np.arange(2000.0), x=x, n=n, z=3 * np.interp(n, X, [1, 1.1, 1.2, 0.7]) * x + self.random.normal(0, 3, 2000))
+        v = self.limit_job('{"z": cal["C_LIMIT"] * cal.curve("C_CURVE", u["n"]) * u["x"]}', make,
+                           [{"name": "C_LIMIT", "start": 5}, {"name": "C_CURVE", "x": X, "start": 1}], {"z": {"channel": "z", "tolerance": 10}})
+        self.assertEqual((v["C_LIMIT"]["flag"], v["C_CURVE"]["flag"]), (["unsettled"], ["unsettled"] * 4))
+
+    def test_a_limit_is_found_beside_a_slow_output(self):
+        def make(k):
+            x = self.random.uniform(0, 450, 3000)
+            return dict(time=np.arange(3000.0), x=x, n=x, z=np.minimum(0.8 * x, 220) + self.random.normal(0, 2, 3000),
+                        p=np.where(np.arange(3000) % 300 == 0, 5 * x + self.random.normal(0, 2, 3000), np.nan))
+        (self.dir / "ecu.a2l").write_text(A2L, encoding="utf-8")
+        for _ in range(3):
+            v = self.limit_job('{"z": np.minimum(cal.curve("C_CURVE", 0 * u["x"]) * u["x"], cal["C_LIMIT"]), "p": cal["C_C"] * u["x"]}', make,
+                               [{"name": "C_CURVE", "x": [0], "start": 0.7}, {"name": "C_LIMIT", "start": 300}, {"name": "C_C", "start": 6}],
+                               {"z": {"channel": "z", "tolerance": 5}, "p": {"channel": "p", "tolerance": 2}})
+            self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 220, delta=1)
+
+    def test_a_model_may_return_true_and_false(self):
+        def make(k):
+            x = self.random.uniform(0, 100, 300)
+            return dict(time=np.arange(300.0), x=x, n=x, z=x > 70)
+        v = self.limit_job('{"z": u["x"] > cal["C_LIMIT"]}', make, [{"name": "C_LIMIT", "start": 80}], {"z": {"channel": "z", "tolerance": 0.5}})
+        self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 70, delta=0.5)
+
     def test_data_that_only_some_recordings_have(self):
         for k in range(5):
             x = self.random.uniform(0, 10, 200) + (20 if k % 2 else 0)
@@ -573,7 +600,8 @@ class CalfitTest(unittest.TestCase):
         for change, words in (({"step_s": "1"}, "step_s has to be"), ({"compare": {"z": "z"}}, "compare.z needs an object"), ({"signals": {"x": {"hold": True}}}, "signals.x needs"),
                               ({"fit": ["C_MAP", {"name": "C_MAP", "max": 2}]}, "C_MAP is in fit twice"), ({"fit": [{"name": "C_MAP", "min": "1"}]}, "min has to be"), ({"a2l": "no.a2l"}, "no.a2l"),
                               ({"out": 5}, "out has to be"), ({"recordings": 5}, "recordings has to be"), ({"fit": [{"name": "C_MAP", "x": 5}]}, "x has to be a list"),
-                              ({"fit": [{"name": "C_C", "start": None}]}, "not a number")):
+                              ({"fit": [{"name": "C_C", "start": None}]}, "not a number"),
+                              ({"fit": [{"name": "C_MAP", "x": X, "y": Y, "start": [[1, 2, 3], [1, 2]]}]}, "C_MAP: start is not")):
             job = self.map_job()
             job.write_text(json.dumps({**json.loads(job.read_text(encoding="utf-8")), **change}), encoding="utf-8")
             code, out = self.run_tool("fit", job)
@@ -830,6 +858,21 @@ class CalfitTest(unittest.TestCase):
         path.write_text('time;note;q\n0;"ok";1\n1;"abort;1\n2;;1\n3;;1\n', encoding="utf-8")
         with self.assertRaisesRegex(calfit.JobError, "row 3: a quote is not closed"):
             calfit.read_csv(path, ["q"], {})
+
+    def test_two_missing_samples_are_a_hole_everywhere(self):
+        for step, every, gone in ((0.1, 0.1, 2), (0.5, 0.5, 2), (1.0, 0.1, 29)):
+            for at in range(300, 340):
+                rows = [f"{k * every:.10g},{k},{ {0: 1, 800: 2}.get(k, '')},{k}" for k in range(1000) if not at <= k < at + gone]
+                parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, step=step)
+                held = parts[0]["t"][-1]
+                self.assertLess(held, (at + 1) * every + step)
+
+    def test_csv_text_columns_do_no_harm(self):
+        path = self.dir / "one.csv"
+        path.write_bytes("time;note;q\n0;warm\u2026up;1\n1;;2\n".encode("cp1252"))
+        self.assertEqual(calfit.read_csv(path, ["q"], {})["q"][1].tolist(), [1, 2])
+        path.write_text("time\tnote\tq\n0\trows 3,4\t1,200\n", encoding="utf-8")
+        self.assertIn("decimal comma", calfit.read_csv(path, ["q"], {})[None])
 
     def test_csv_commas(self):
         path = self.dir / "one.csv"
