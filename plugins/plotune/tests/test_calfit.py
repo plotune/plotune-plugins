@@ -418,6 +418,46 @@ class CalfitTest(unittest.TestCase):
             self.assertEqual((curve["value"][3], curve["flag"]), (7, ["", "", curve["flag"][2], "kept"]))
             np.testing.assert_allclose(curve["value"][:2], [0, 20], atol=0.5)
 
+    def test_a_model_that_limits_a_table_does_not_hide_its_data(self):
+        cases = (("np.clip(C, 0, 100)", [0, 200], 50, [20, 60, 130, 150], lambda z, x: np.clip(z, 0, 100)),
+                 ("np.minimum(120, C)", [0, 400], 100, [300, 280, 250, 200], lambda z, x: np.minimum(120, z)),
+                 ("np.maximum(C, 0)", [-100, 100], 0, [5, 10, 30, 60], lambda z, x: np.maximum(z, 0)))
+        for text, (low, high), start, true, limit in cases:
+            for k in range(5):
+                x = self.random.uniform(0, 30, 400)
+                z = limit(np.interp(x, [0, 10, 20, 30], true), x)
+                self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, z=z + self.random.normal(0, 0.1, 400))
+            text = text.replace("C", 'cal.curve("C_CURVE", u["x"])')
+            code, out = self.run_tool("fit", self.job(f'import numpy as np\ndef predict(u, cal):\n    return {{"z": {text}}}\n', step_s=1.0,
+                                      signals={"x": "x"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}},
+                                      fit=[{"name": "C_CURVE", "x": X, "start": start, "min": low, "max": high}]))
+            self.assertEqual(code, 0, out)
+            curve = self.result()["values"]["C_CURVE"]
+            self.assertNotIn("kept", curve["flag"])
+            code, out = self.run_tool("check", self.dir / "job.json")
+            self.assertEqual(code, 0, out)
+            self.assertIn("100%", out)
+
+    def test_axis_points_in_the_job_and_the_dcm(self):
+        dcm = "KONSERVIERUNG_FORMAT 2.0\nFESTKENNLINIE C_CURVE 4\n{}WERT 1 2 3 4\nEND\n"
+        for axis, item, wanted in (("", {"x": X}, 0), ("ST/X 0 10 20 30\n", {"x": X}, 0), ("ST/X 0 10 20 30\n", {"x": [0, 5, 20, 30]}, 2)):
+            (self.dir / "old.dcm").write_text(dcm.format(axis), encoding="utf-8")
+            for k in range(5):
+                x = self.random.uniform(0, 30, 200)
+                self.csv(f"r{k}.csv", time=np.arange(200.0), x=x, z=x)
+            code, out = self.run_tool("fit", self.job('def predict(u, cal):\n    return {"z": cal.curve("C_CURVE", u["x"])}\n', start="old.dcm", step_s=1.0,
+                                      signals={"x": "x"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_CURVE", **item}]))
+            self.assertEqual(code, wanted, out)
+        self.assertIn("differs from the start DCM", out)
+
+    def test_the_epk_is_written_unchanged(self):
+        path = self.dir / "epk.a2l"
+        path.write_text(A2L.replace('EPK "SW_1"', r'EPK "SW  1.2 \"a\" \\ ""b"" "'), encoding="utf-8")
+        epk = calfit.read_a2l(path)[1]
+        self.assertEqual(epk, 'SW  1.2 "a" \\ "b" ')
+        calfit.write_dcm(self.dir / "o.dcm", [], epk, [])
+        self.assertIn(r'EPK "SW  1.2 \"a\" \\ \"b\" "', (self.dir / "o.dcm").read_text(encoding="utf-8"))
+
     def test_mistakes_in_the_job_are_refused(self):
         rows = [[truth(x, y) for x in X] for y in Y]
         self.assertIn("a list per x point", self.run_tool("fit", self.map_job(start=rows))[1])
@@ -625,6 +665,26 @@ class CalfitTest(unittest.TestCase):
         # Two slow channels that are logged a little apart have no holes.
         rows = [f"{k // 2 + (k % 2) * 0.001},{k if k % 2 else ''},{'' if k % 2 else k}" for k in range(400)]
         self.assertEqual(len(self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}}, step=0.01)), 1)
+
+    def test_a_short_dropout_of_the_fastest_channel_is_no_hole(self):
+        rows = [f"{k / 10},{k if k % 10 == 0 else ''},{ {0: 1, 1000: 2, 3500: 3}.get(k, '')},{'' if 2001 <= k < 2006 else k}" for k in range(5000)]
+        parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, step=0.1)
+        self.assertEqual(len(parts), 1)
+        self.assertEqual(sorted(set(parts[0]["u"]["gear"])), [1, 2, 3])
+
+    def test_csv_commas(self):
+        path = self.dir / "one.csv"
+        def read(text):
+            path.write_text(text, encoding="utf-8")
+            return calfit.read_csv(path, ["q", "z"], None)
+        for text in ('time,cells,q,z\n0,"3.1,3.2,3.3",1000,500\n', 'time;cells;q;z\n0;"3.1,3.2,3.3";1000;500\n', 'time;cells;q;z\n0;01.02.2024;1000,0;500\n'):
+            self.assertEqual([read(text)[c][1][0] for c in "qz"], [1000, 500])
+        for text in ("time\tq\tz\n0.5\t1,200\t20.5\n", 'time;q;z\n0.5;"1,200";20\n'):
+            with self.assertRaisesRegex(calfit.JobError, "has a comma and"):
+                read(text)
+        self.assertIn("decimal comma", read("time;q;z\n0;1,200;20\n")[None])
+        for text in ("time;q;z\n0,1;1,200;20\n", 'time;q;z\n"0,1";"1,200";"20"\n'):
+            self.assertEqual({k: v[1][0] for k, v in read(text).items()}, {"q": 1.2, "z": 20})
 
     def test_mf4_states_and_channels_in_two_groups(self):
         try:

@@ -61,7 +61,7 @@ def a2l_blocks(text):
     for m in A2L_TOKEN.finditer(text):
         if m.group(2) is None and m.group(1) is None:
             continue
-        token = Quoted(m.group(1)) if m.group(2) is None else m.group(2)
+        token = Quoted(re.sub(r'\\(["\\])|""', lambda e: e.group(1) or '"', m.group(1))) if m.group(2) is None else m.group(2)
         if begin:
             stack.append((token, [], []))
             begin = False
@@ -274,7 +274,7 @@ def dcm_table(path, name, kind, sizes, x, y, values):
 def write_dcm(path, items, epk, comments):
     """items: [(Characteristic, table)]; a table has "values", "x", "y" and optionally units of the axes."""
     def quoted(s):
-        return '"' + " ".join(str(s).split()).replace("\\", "\\\\").replace('"', '\\"') + '"'
+        return '"' + re.sub(r"[\r\n]+", " ", str(s)).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
     def numbers(tag, values):
         values = [f"{v:.17g}" if float(f"{v:.12g}") != v else f"{v:.12g}" for v in values]
@@ -317,26 +317,45 @@ def read_csv(path, channels, time):
     double = [c for c in [time, *channels] if names.count(c) > 1]
     if double:
         raise JobError(f"{path}: more than one column is called {', '.join(double)}")
-    if delimiter != "," and re.search(r"\d,\d", text):
+    decimal_comma = delimiter != "," and re.search(r"\d,\d", text)
+    # 1,200 may be a thousand too. One number that can only have a decimal comma settles it for the file.
+    unsure = decimal_comma and not re.search(r"(?<![\d,])0,\d|\d,(\d{1,2}|\d{4,})(?!\d)", text)
+    plain = '"' not in text and not (decimal_comma and "." in text)
+    if decimal_comma and plain:
         text = text.replace(",", ".")
     rows = [row for row in text.splitlines() if row.strip()]
-    first = rows[0].split(delimiter)[names.index(time)].strip(' "') if rows else ""
+    first = next(csv.reader(rows[:1], delimiter=delimiter), [])
+    first = first[names.index(time)].strip() if len(first) > names.index(time) else ""
     skipped = 0 if re.match(r"[-+]?[\d.]", first) else 1  # a row with units
     columns = [names.index(c) for c in [time, *channels]]
-    try:
-        data = np.loadtxt(rows[skipped:], delimiter=delimiter, usecols=columns, ndmin=2)
-    except ValueError:  # quoted numbers, empty cells or text
-        data = []
+    data = None
+    if plain:
+        try:
+            data = np.loadtxt(rows[skipped:], delimiter=delimiter, usecols=columns, ndmin=2)
+        except ValueError:  # empty cells or text
+            pass
+    if data is None:
+        data, commas, points = [], None, None
         for k, row in enumerate(csv.reader(rows[skipped:], delimiter=delimiter), 2 + skipped):
             cells = [row[c].strip() if c < len(row) else "" for c in columns]
+            if decimal_comma:
+                commas = next((c for c in cells if "," in c), commas)
+                points = next((c for c in cells if "." in c), points)
+                if commas and points:
+                    raise JobError(f"{path}, row {k}: {commas} has a comma and {points} a point; write all numbers with a decimal point and without thousands separators")
+                cells = [c.replace(",", ".") for c in cells]
             try:
                 data.append([np.nan if c.lower() in NO_VALUE else float(c) for c in cells])
             except ValueError as exc:
                 raise JobError(f"{path}, row {k}: {exc}") from exc
+        unsure = unsure and (commas or plain)
         data = np.array(data, float).reshape(-1, len(columns))
     if not len(data) or np.isnan(data[:, 0]).all():
         raise JobError(f"{path}: {time} is not a number of seconds")
-    return {c: (data[:, 0], data[:, i + 1]) for i, c in enumerate(channels)}
+    out = {c: (data[:, 0], data[:, i + 1]) for i, c in enumerate(channels)}
+    if unsure:
+        out[None] = "every comma was read as a decimal comma (1,200 is 1.2); if it separates thousands, write the file without it"
+    return out
 
 
 def read_pltx(path, channels, _time):
@@ -420,6 +439,7 @@ def load_recording(path, job):
     channels = sorted({s["channel"] for s in used})
     try:
         data = reader(path, channels, job.get("time"))
+        remark = data.pop(None, None)
         empty = [c for c, (t, v) in data.items() if not (np.isfinite(t) & np.isfinite(v)).any()]
         if empty:
             raise JobError(f"no value of {', '.join(empty)}")
@@ -439,13 +459,14 @@ def load_recording(path, job):
         raise JobError(str(exc) if str(path) in str(exc) else f"{path}: {exc}") from exc
     except Exception as exc:  # the readers of the packages have errors of their own
         raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
-    # A held input never shows a hole, and a slow channel hides a short one. So holes are looked for in the times of all
-    # samples together; held signals count only if there is nothing else.
-    times = {c: t[np.isfinite(t) & np.isfinite(v)] for c, (t, v) in data.items() if c in timed}
-    every = np.unique(np.concatenate(list(times.values())))
-    usual = min(float(np.median(np.diff(t))) if len(t) > 1 else np.inf for t in times.values())
-    limit = job.get("max_gap_s") or max(3 * step, 5 * usual)
-    present = np.isfinite(on_grid(every, np.zeros(len(every)), grid, step, False, limit))
+    # A hole of the whole recording is where every channel misses samples, each by its own sample interval; held signals
+    # count only if there is nothing else. The gap limit of a slow channel in `on_grid` is wide and would hide it.
+    def there(t, v):
+        t = t[np.isfinite(t) & np.isfinite(v)]
+        usual = float(np.median(np.diff(t))) if len(t) > 1 else step
+        return np.isfinite(on_grid(t, np.zeros(len(t)), grid, step, False, job.get("max_gap_s") or max(3 * step, 1.5 * usual)))
+
+    present = np.any([there(*data[c]) for c in timed], axis=0)
     # A state may have changed in a hole of the whole recording, so it is unknown until its next sample.
     edges = np.flatnonzero(np.diff(np.concatenate([[True], present, [True]]).astype(int)) == -1)
     for signals, values in ((job["signals"], u), (job["compare"], m)):
@@ -469,9 +490,9 @@ def load_recording(path, job):
                           "u": {k: v[i:stop] for k, v in u.items()}, "m": {k: v[i:stop] for k, v in m.items()}})
         i = stop
     if not parts:
-        raise JobError(f"{path}: no stretch where all signals are present")
+        raise JobError(f"{path}: no stretch where all signals are present; a larger max_gap_s bridges pauses between samples")
     kept = sum(int(np.all([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
-    notes = []
+    notes = [f"{name}: {remark}"] if remark else []
     for c in sorted({s["channel"] for s in used if s.get("hold")}):
         t, v = data[c]
         t = t[np.isfinite(t) & np.isfinite(v)]
@@ -514,7 +535,7 @@ class Cal:
 
     def _table(self, name, dimensions):
         if name not in self.v:
-            raise JobError(f"the model reads {name}, which is in neither the start DCM nor the job")
+            raise JobError(f"the model reads {name}, which has no numbers in the start DCM or the job; if the DCM gives it as text, write its number into the model")
         if name in self.broken:
             raise JobError(f"the model reads {name}, but {self.broken[name]}")
         if self.v[name].ndim - 1 != dimensions:
@@ -581,6 +602,7 @@ def load_model(path):
     spec = importlib.util.spec_from_file_location("calfit_model", path)
     module = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
+    sys.path.append(str(Path(path).resolve().parent))  # for helper files beside the model
     spec.loader.exec_module(module)
     if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
         raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
@@ -900,6 +922,13 @@ class Job:
         else:
             self.old_values = True
         table = self.tables.get(name)
+        for axis in ("x", "y"):
+            if table and "start" not in item and axis in item:
+                given = np.asarray(item[axis], float)
+                if not len(table[axis]) and c.kind in ("CURVE", "MAP"):
+                    table[axis] = given
+                elif given.shape != np.shape(table[axis]) or not np.allclose(given, table[axis], rtol=1e-6, atol=0):
+                    raise JobError(f"{name}: {axis} in the job differs from the start DCM; leave it out, or give start too")
         if table is None:
             raise JobError(f"{name}: not in the start DCM; export it from the Calibration panel, or give start (and x, y) in the job")
         if table.get("matrix"):
@@ -1042,16 +1071,19 @@ def coverage(batch, tables):
     return {n: (c.sum(0), (c >= 1).sum(0)) for n, c in count.items()}
 
 
-def free_cells(job, batch, tables):
-    """The parameters to fit, and the table cells left at their start value for want of data."""
+def free_cells(job, batch, tables, fitted=()):
+    """The parameters to fit, and the table cells left at their start value for want of data.
+
+    A cell that was `fitted` may have ended where the model limits its result. It has data all the same."""
     seen = coverage(batch, tables)
     recordings = min(MIN_CELL_RECORDINGS, batch.owner[1])
     cells = [(i["name"], c) for i in job.items if job.a2l[i["name"]].kind in ("CURVE", "MAP") for c in np.ndindex(job.tables[i["name"]]["values"].shape)]
     used = {}
     if cells:
-        # Any change will do, so a large one: it cannot drown in rounding.
+        # Any change will do, so a large one: it cannot drown in rounding. Both ways, because the model may limit one.
         step = [0.01 * (b - a) * (1 if tables[n]["values"][i] < (a + b) / 2 else -1) for n, i in cells for a, b in [job.limits[n]]]
-        used = {cell: (c.sum(), (c >= 1).sum()) for cell, c in zip(cells, batch.influence(tables, cells, step))}
+        count = np.maximum(batch.influence(tables, cells, step), batch.influence(tables, cells, [-h for h in step]))
+        used = {cell: (np.inf, np.inf) if cell in fitted else (c.sum(), (c >= 1).sum()) for cell, c in zip(cells, count)}
     free, kept = [], {}
     for item in job.items:
         name = item["name"]
@@ -1066,7 +1098,7 @@ def free_cells(job, batch, tables):
             else:
                 free.append((name, index))
     if not free:
-        raise JobError("the recordings reach no cell of the tables to fit")
+        raise JobError("no cell of the tables to fit changes an output in enough samples of the recordings")
     return free, kept
 
 
@@ -1094,7 +1126,7 @@ def _fit_part(args):
         for (name, index), v in zip(free, p):
             values[name][index] = v
         # A table over something the model computes may now be reached at other places than with the start values.
-        now = free_cells(job, batch, job.with_values(values))[0]
+        now = free_cells(job, batch, job.with_values(values), free)[0]
         gained = [cell for cell in now if cell not in free]
         lost = [cell for cell in free if cell not in now]
         for name, index in lost:
