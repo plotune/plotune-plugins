@@ -399,6 +399,30 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.result()["values"]["C_CURVE"]["value"][2], 0.3)
 
+    def test_only_lookups_that_reach_the_output_count_as_data(self):
+        """Half of the lookups in a np.where are thrown away, and 0/0 at standstill gives a lookup at NaN."""
+        for k in range(5):
+            x, g = self.random.uniform(0, 30, 400), self.random.integers(0, 2, 400)
+            g[x > 18] = 1
+            g[5], x[5] = 0, 29.0
+            w = np.where(np.arange(400) < 3, 0, 2.0)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), g=g, p=x * w, w=w, z=np.where(w > 1, np.where(g < 1, 2 * x, 3 * x), 0))
+        text = 'cal.curve("C_CURVE", u["p"] / u["w"])'
+        static = f'import numpy as np\ndef predict(u, cal):\n    return {{"z": np.where(u["w"] > 1, np.where(u["g"] < 1, {text}, 3 * u["p"] / u["w"]), 0.0)}}\n'
+        dynamic = static.replace("predict(u, cal):\n    return", "step(u, x, cal, dt):\n    out =") + '    return {"z": out["z"]}, out\ndef start(u, measured, cal):\n    return {"z": 0.0}\n'
+        for model in (static, dynamic):
+            code, out = self.run_tool("fit", self.job(model, step_s=1.0, signals={k: k for k in "gpw"}, check="r4.csv",
+                                      compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_CURVE", "x": X, "start": 7}]))
+            self.assertEqual(code, 0, out)
+            curve = self.result()["values"]["C_CURVE"]
+            self.assertEqual((curve["value"][3], curve["flag"]), (7, ["", "", curve["flag"][2], "kept"]))
+            np.testing.assert_allclose(curve["value"][:2], [0, 20], atol=0.5)
+
+    def test_mistakes_in_the_job_are_refused(self):
+        rows = [[truth(x, y) for x in X] for y in Y]
+        self.assertIn("a list per x point", self.run_tool("fit", self.map_job(start=rows))[1])
+        self.assertIn("unknown keys in fit: maximum", self.run_tool("fit", self.line_job({"name": "C_C", "start": 5, "maximum": 5}))[1])
+
     def test_a_falling_axis_of_a_table_that_is_only_read_is_refused(self):
         (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nKENNLINIE C_CURVE 3\nST/X 20 10 0\nWERT 1 2 3\nEND\n", encoding="utf-8")
         model = 'def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]' + "%s}\n"
@@ -590,6 +614,17 @@ class CalfitTest(unittest.TestCase):
         rows = [f"{t},{t},{ {0: 1, 200: 5}.get(t, '')},1" for t in range(300) if not 100 <= t < 150]
         parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
         self.assertEqual([(p["t"][0], p["t"][-1], set(p["u"]["gear"])) for p in parts], [(0, 99, {1}), (200, 299, {5})])
+
+    def test_a_slow_channel_does_not_hide_a_hole(self):
+        rows = []
+        for k in range(2000):
+            if not 1000 <= k < 1030:
+                rows.append(f"{k / 10},{k},{ {0: 1, 1500: 2}.get(k, '')},{k if k % 10 == 0 else ''}")
+        parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, step=0.1)
+        self.assertEqual([round(p["t"][0], 1) for p in parts], [0, 150])
+        # Two slow channels that are logged a little apart have no holes.
+        rows = [f"{k // 2 + (k % 2) * 0.001},{k if k % 2 else ''},{'' if k % 2 else k}" for k in range(400)]
+        self.assertEqual(len(self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}}, step=0.01)), 1)
 
     def test_mf4_states_and_channels_in_two_groups(self):
         try:

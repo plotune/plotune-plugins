@@ -168,6 +168,9 @@ class Characteristic:
             return f"conversion {self.conversion.kind} is not supported"
         if self.data_type not in INT_RANGE and self.data_type not in FLOATS:
             return f"data type {self.data_type} is not supported"
+        _, _, e, f = self.conversion.c
+        if e and self.lower < -f / e < self.upper:
+            return f"its conversion divides by zero at {-f / e:g}, inside the A2L limits"
         if not self.lower < self.upper:
             return f"the A2L limits are {self.lower:g} to {self.upper:g}; give the real ones"
         return None
@@ -436,12 +439,13 @@ def load_recording(path, job):
         raise JobError(str(exc) if str(path) in str(exc) else f"{path}: {exc}") from exc
     except Exception as exc:  # the readers of the packages have errors of their own
         raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
-    # A held input never shows a hole, so where nothing else was logged the recording is split as well.
-    logged = [u[k] for k, s in job["signals"].items() if not s.get("hold")] + [m[k] for k, s in job["compare"].items() if not s.get("hold")]
-    if not logged:
-        every = np.unique(np.concatenate([t[np.isfinite(t) & np.isfinite(v)] for t, v in data.values()]))
-        logged = [on_grid(every, np.zeros(len(every)), grid, step, False, job.get("max_gap_s"))]
-    present = np.any([np.isfinite(v) for v in logged], axis=0)
+    # A held input never shows a hole, and a slow channel hides a short one. So holes are looked for in the times of all
+    # samples together; held signals count only if there is nothing else.
+    times = {c: t[np.isfinite(t) & np.isfinite(v)] for c, (t, v) in data.items() if c in timed}
+    every = np.unique(np.concatenate(list(times.values())))
+    usual = min(float(np.median(np.diff(t))) if len(t) > 1 else np.inf for t in times.values())
+    limit = job.get("max_gap_s") or max(3 * step, 5 * usual)
+    present = np.isfinite(on_grid(every, np.zeros(len(every)), grid, step, False, limit))
     # A state may have changed in a hole of the whole recording, so it is unknown until its next sample.
     edges = np.flatnonzero(np.diff(np.concatenate([[True], present, [True]]).astype(int)) == -1)
     for signals, values in ((job["signals"], u), (job["compare"], m)):
@@ -482,7 +486,8 @@ def load_recording(path, job):
     named = [*((s["channel"], u[k]) for k, s in job["signals"].items()), *((s["channel"], m[k]) for k, s in job["compare"].items())]
     holes = sorted(((float(np.mean(np.isnan(v))), c) for c, v in named), reverse=True)[:3]
     return parts, kept, "; ".join([*notes, f"{name}: only {100 * kept:.0f}% of {len(grid) * step:.0f} s could be used; no value of "
-                         + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0)])
+                         + ", ".join(f"{c} for {100 * h:.0f}%" for h, c in holes if h > 0)
+                                          + ". A larger max_gap_s bridges short holes"])
 
 
 # ───────────── the calibration values a model reads ─────────────
@@ -495,6 +500,8 @@ class Cal:
         self.v = {n: np.repeat(np.asarray(t["values"], float)[None], rows, 0) for n, t in tables.items()}
         for k, (name, index) in enumerate(free):
             self.v[name][(slice(None), *index)] = matrix[:, k]
+        for v in self.v.values():
+            v.flags.writeable = False
         shared = {}  # tables with the same axis points share one lookup per step
         axis = lambda points: shared.setdefault(tuple(points), np.asarray(points, float))
         self.axes = {n: (axis(t["x"]), axis(t["y"])) for n, t in tables.items()}
@@ -542,7 +549,7 @@ class Cal:
     def _saw(self, name, cells, weight):
         """Adds the interpolation weights to the count of samples per recording and cell."""
         flat = self.count.setdefault(name, np.zeros((self.owner[1], self.v[name][0].size)))
-        cells, weight = np.broadcast_to(cells[0], self.columns), np.broadcast_to(weight[0], self.columns)
+        cells, weight = np.broadcast_to(cells[0], self.columns), np.broadcast_to(np.nan_to_num(weight[0]), self.columns)
         np.add.at(flat, (self.owner[0][:self.columns], cells), weight if self.measured is None else weight * self.measured)
 
     def curve(self, name, x):
@@ -622,8 +629,10 @@ class Batch:
         except ValueError as exc:
             raise JobError(f"the model returns a wrong shape ({exc}); use only elementwise numpy operations") from exc
 
-    def run(self, cal):
-        """Yields (outputs[output, candidate, column], measured[output, column], where)."""
+    def run(self, cal, pin=None):
+        """Yields (outputs[output, candidate, column], measured[output, column], where).
+
+        `pin` is called with every new state; then all candidates go on with the state of the first."""
         rows = len(cal.rows)
         with np.errstate(all="ignore"):
             if not self.dynamic:
@@ -653,6 +662,9 @@ class Batch:
                     state = {k: v if np.shape(v) == (rows, alive) else np.broadcast_to(v, (rows, alive)) for k, v in state.items()}
                 except ValueError as exc:
                     raise JobError(f"the model returns a state of a wrong shape ({exc}); use only elementwise numpy operations") from exc
+                if pin:
+                    pin(state)
+                    state = {k: np.broadcast_to(np.asarray(v)[:1], (rows, alive)) for k, v in state.items()}
                 yield self._checked(y, rows, alive), self.m[:, t, :alive], t
 
     def errors(self, cal):
@@ -662,6 +674,20 @@ class Batch:
             r = (y - m[:, None]) / self.tolerance[:, None, None]
             total = total + np.where(np.isnan(m)[:, None], 0.0, r * r).sum((0, 2))
         return np.where(np.isfinite(total), total, np.inf)
+
+    def influence(self, tables, cells, step):
+        """[cell, recording]: in how many samples a cell changes a measured output or, with a memory, the next state.
+
+        A lookup alone does not tell: `np.where` throws half of them away."""
+        cal = Cal(tables, cells, np.vstack([(p := np.array([tables[n]["values"][i] for n, i in cells], float)), p + np.diag(step)]))
+        count, changed = np.zeros((len(cells), self.owner[1])), []
+        differs = lambda v: ~((v[..., 1:, :] == v[..., :1, :]) | (np.isnan(v[..., 1:, :]) & np.isnan(v[..., :1, :])))
+        for y, m, at in self.run(cal, lambda state: changed.extend(differs(np.asarray(v, float)) for v in state.values())):
+            changed.append((differs(y) & np.isfinite(m)[:, None]).any(0))
+            owner = self.owner[0][:m.shape[1]] if self.dynamic else self.owner[0][at:at + m.shape[1]]
+            count += np.logical_or.reduce(changed).astype(float) @ np.eye(self.owner[1])[owner]
+            changed.clear()
+        return count
 
     def block(self, at, columns):
         """Which quarter of which recording the given samples are in."""
@@ -815,6 +841,12 @@ class Job:
         for key in ("a2l", "model", "recordings", "step_s", "signals", "compare", "fit"):
             if not j.get(key):
                 raise JobError(f"{path}: {key} is missing")
+        for what, entries, allowed in (("signals", j["signals"].values(), {"channel", "hold"}),
+                                       ("compare", j["compare"].values(), {"channel", "hold", "unit", "tolerance", "max_error"}),
+                                       ("fit", j["fit"], {"name", "min", "max", "start", "x", "y"})):
+            for entry in entries:
+                if isinstance(entry, dict) and set(entry) - allowed:
+                    raise JobError(f"{path}: unknown keys in {what}: {', '.join(sorted(set(entry) - allowed))}")
         j["signals"] = {k: {"channel": s} if isinstance(s, str) else s for k, s in j["signals"].items()}
         j["compare"] = {k: dict(s) for k, s in j["compare"].items()}
         for name, s in j["compare"].items():
@@ -854,10 +886,14 @@ class Job:
         if "start" in item:
             x, y = item.get("x", []), item.get("y", [])
             shape = {"VALUE": (1,), "VAL_BLK": (np.size(item["start"]),), "CURVE": (len(x),), "MAP": (len(x), len(y))}[c.kind]
-            values = np.asarray(item["start"], float)
-            if values.size not in (1, int(np.prod(shape))) or 0 in shape:
-                raise JobError(f"{name}: start has {values.size} values, x and y ask for {shape}")
-            values = np.full(shape, values.item()) if values.size == 1 else values.reshape(shape)
+            try:
+                values = np.asarray(item["start"], float)
+            except (TypeError, ValueError) as exc:
+                raise JobError(f"{name}: start is not a number or a full table ({exc})") from exc
+            if (values.size != 1 and values.shape != shape) or 0 in shape:
+                raise JobError(f"{name}: start is {' x '.join(map(str, values.shape)) or 'one value'}, but it needs {' x '.join(map(str, shape))}"
+                               + (", a list per x point" if c.kind == "MAP" else ""))
+            values = np.full(shape, values.item()) if values.size == 1 else values
             fits = (values >= c.lower) & (values <= c.upper)
             values = np.where(fits, c.stored(values, c.lower, c.upper), values)  # what the ECU would hold
             self.tables[name] = {"kind": c.kind, "values": values, "x": x, "y": y}
@@ -1010,6 +1046,12 @@ def free_cells(job, batch, tables):
     """The parameters to fit, and the table cells left at their start value for want of data."""
     seen = coverage(batch, tables)
     recordings = min(MIN_CELL_RECORDINGS, batch.owner[1])
+    cells = [(i["name"], c) for i in job.items if job.a2l[i["name"]].kind in ("CURVE", "MAP") for c in np.ndindex(job.tables[i["name"]]["values"].shape)]
+    used = {}
+    if cells:
+        # Any change will do, so a large one: it cannot drown in rounding.
+        step = [0.01 * (b - a) * (1 if tables[n]["values"][i] < (a + b) / 2 else -1) for n, i in cells for a, b in [job.limits[n]]]
+        used = {cell: (c.sum(), (c >= 1).sum()) for cell, c in zip(cells, batch.influence(tables, cells, step))}
     free, kept = [], {}
     for item in job.items:
         name = item["name"]
@@ -1017,6 +1059,8 @@ def free_cells(job, batch, tables):
         for k, index in enumerate(np.ndindex(shape)):
             samples, files = (seen[name][0][k], seen[name][1][k]) if name in seen else (np.inf, np.inf)
             tabled = job.a2l[name].kind in ("CURVE", "MAP")
+            if tabled:
+                samples, files = min(samples, used[name, index][0]), min(files, used[name, index][1])
             if tabled and (samples < MIN_CELL_SAMPLES or files < recordings):
                 kept.setdefault(name, []).append(list(index))
             else:
@@ -1392,6 +1436,9 @@ def main(argv=None):
     c = commands.add_parser("check", help="score the held-out recordings, write the report and the DCM file")
     c.add_argument("job")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")  # a unit or a file name may not exist in the console's code page
     try:
         return command_fit(args) if args.command == "fit" else command_check(args)
     except JobError as exc:
