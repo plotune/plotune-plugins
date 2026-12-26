@@ -157,7 +157,7 @@ class CalfitTest(unittest.TestCase):
         np.testing.assert_allclose(fitted[:3], want[:3], atol=0.2)
         self.assertEqual(fitted[3].tolist(), [7, 7, 7])  # no recording went above x = 20
         report = (out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("3 of 12 cells fewer than 20 samples or only one recording depend on it", report)
+        self.assertIn("3 of 12 cells less data than 20 samples right at this point", report)
         self.assertIn("**ACCEPTED**", report)
         self.assertIn("proves little", report)  # the start values are made up in the job
         self.assertTrue((out / "check/r4.csv").exists())
@@ -656,6 +656,26 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": np.minimum(2 * u["x"], cal.curve("C_CURVE", u["n"]))}', make, [{"name": "C_CURVE", "x": X, "start": [330, 330, 300, 270]}], {"z": {"channel": "z", "tolerance": 15}})
         np.testing.assert_allclose(v["C_CURVE"]["value"], [220, 220, 200, 180], rtol=0.01)
 
+    def test_a_limit_does_not_disappear_in_the_curve_under_it(self):
+        true = [5, 60, 95, 90]
+        for scale, high in ((1, 100), (0.7, 140)):
+            def make(k):
+                x = self.random.uniform(0, 30, 1000)
+                return dict(time=np.arange(1000.0), x=x, n=x, z=np.minimum(np.interp(x, X, true), 70) + self.random.normal(0, 1, 1000))
+            v = self.limit_job('{"z": np.minimum(cal.curve("C_CURVE", u["x"]), cal["C_LIMIT"])}', make,
+                               [{"name": "C_CURVE", "x": X, "start": [scale * a for a in true]}, {"name": "C_LIMIT", "start": high}], {"z": {"channel": "z", "tolerance": 3}})
+            self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 70, delta=0.3)
+            self.assertLess(self.result()["fit"]["z"]["mse"], 1.1)
+
+    def test_a_cell_behind_a_limit_is_only_bounded(self):
+        def make(k):
+            x = self.random.uniform(0, 30, 2000)
+            return dict(time=np.arange(2000.0), x=x, n=x, z=np.minimum(np.interp(x, X, [0, 40, 90, 180]), 100) + self.random.normal(0, 1, 2000))
+        v = self.limit_job('{"z": np.minimum(cal.curve("C_CURVE", u["x"]), 100 + 0 * cal["C_C"])}'.replace(" + 0 * cal[\"C_C\"]", ""), make,
+                           [{"name": "C_CURVE", "x": X, "start": [0, 40, 90, 400]}], {"z": {"channel": "z", "tolerance": 3}})["C_CURVE"]
+        self.assertTrue(v["value"][3] > 150)
+        np.testing.assert_allclose(v["value"][:3], [0, 40, 90], atol=2)
+
     def test_data_that_only_some_recordings_have(self):
         for k in range(5):
             x = self.random.uniform(0, 10, 200) + (20 if k % 2 else 0)
@@ -993,6 +1013,27 @@ class CalfitTest(unittest.TestCase):
     def test_the_mean_with_unix_time(self):
         t = 1.8e9 + np.arange(5000) / 1000
         self.assertLess(np.abs(calfit.on_grid(t, np.full(5000, 1000.0), 1.8e9 + np.arange(400) / 100, 0.01, False, None) - 1000).max(), 1e-6)
+
+    def test_many_short_holes_are_still_holes(self):
+        rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]
+        parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
+        self.assertEqual([p["t"][-1] for p in parts], [12])
+
+    def test_a_row_without_a_time_does_not_hide_the_wrong_unit(self):
+        path = self.dir / "one.csv"
+        path.write_text("time,a,m\n" + "\n".join(f"{500 * k},1,1" for k in range(20)) + "\n,,\n", encoding="utf-8")
+        self.assertIn("is the time in seconds", calfit.load_recording(path, {"step_s": 0.5, "signals": {"a": {"channel": "a"}}, "compare": {"m": {"channel": "m"}}})[2])
+
+    def test_many_parts_beside_a_long_one_take_little_memory(self):
+        model = type("M", (), {"start": None, "step": None})
+        part = lambda n, k: {"name": str(k), "file": str(k), "t": np.arange(n), "u": {"a": np.full(n, k)}, "m": {"z": np.arange(n) + 1000.0 * k}, "start": {"z": 0}}
+        parts = [part(n, k) for k, n in enumerate([12, 100000, *[30] * 2000])]
+        batch = calfit.Batch(parts, model, {"step_s": 1, "signals": {"a": 0}, "compare": {"z": {"tolerance": 1}}})
+        self.assertEqual(batch.m.size, sum(len(p["t"]) for p in parts))
+        batch.model = type("M", (), {"start": staticmethod(lambda u, m, cal: {"n": 0 * u["a"]}), "step": staticmethod(lambda u, x, cal, dt: ({"n": x["n"] + 1}, {"z": x["n"] + 1000.0 * u["a"]}))})
+        out = batch.predict(calfit.Cal({}))
+        for p in (parts[0], parts[-1]):
+            np.testing.assert_array_equal(out[p["name"]]["z"], p["m"]["z"])
 
     def test_csv_commas(self):
         path = self.dir / "one.csv"
