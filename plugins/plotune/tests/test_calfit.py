@@ -385,6 +385,20 @@ class CalfitTest(unittest.TestCase):
         job = self.line_job({"name": "C_BLK", "start": [1, 1]}, model='def predict(u, cal):\n    return {"z": cal.block("C_BLK", 0) * u["x"]}\n')
         self.assertIn("2 values, the A2L says 5", self.run_tool("fit", job)[1])
 
+    def test_matrix_dim_stops_at_the_next_keyword(self):
+        for tail in ("MATRIX_DIM 2 EXTENDED_LIMITS 5 90", "MATRIX_DIM 2 1 1 NUMBER 2", "NUMBER 2"):
+            block = f'/begin CHARACTERISTIC C_BLK "" VAL_BLK 0x10 RL_F 0 CM_ID 0 9 {tail} /end CHARACTERISTIC\n/end MODULE'
+            (self.dir / "ecu.a2l").write_text(A2L.replace("/end MODULE", block), encoding="utf-8")
+            self.assertEqual(calfit.read_a2l(self.dir / "ecu.a2l")[0]["C_BLK"].count, 2)
+
+    def test_a_kept_value_stored_at_the_limit_is_the_limit(self):
+        (self.dir / "ecu.a2l").write_text(A2L.replace("CURVE 0x10 RL_F 0 CM_ID -100 400", "CURVE 0x10 RL_F 0 CM_ID -100 0.3"), encoding="utf-8")
+        (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nKENNLINIE C_CURVE 3\nST/X 0 20 40\nWERT 0.1 0.1 0.30000001192092896\nEND\n", encoding="utf-8")
+        job = self.line_job("C_CURVE", slope=0.01, start="a.dcm", model='def predict(u, cal):\n    return {"z": cal.curve("C_CURVE", u["x"])}\n')
+        code, text = self.run_tool("fit", job)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.result()["values"]["C_CURVE"]["value"][2], 0.3)
+
     def test_a_falling_axis_of_a_table_that_is_only_read_is_refused(self):
         (self.dir / "a.dcm").write_text("KONSERVIERUNG_FORMAT 2.0\nKENNLINIE C_CURVE 3\nST/X 20 10 0\nWERT 1 2 3\nEND\n", encoding="utf-8")
         model = 'def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]' + "%s}\n"
@@ -490,7 +504,7 @@ class CalfitTest(unittest.TestCase):
         self.run_tool("fit", job, "--quick")
         other = self.dir / "other.json"
         other.write_text(job.read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertIn("results of job.json", self.run_tool("fit", other, "--quick")[1])
+        self.assertIn("results of ../job.json", self.run_tool("fit", other, "--quick")[1])
 
     def test_check_notices_a_changed_fit_recording_and_a_new_fit_clears_old_results(self):
         job = self.map_job()
@@ -564,6 +578,19 @@ class CalfitTest(unittest.TestCase):
             part = self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}})[0]
             np.testing.assert_allclose(part["u"]["a"], part["m"]["m"], atol=4e-3)  # half a fast sample of shift gives 0.03
 
+    def test_a_held_signal_is_not_late_with_unix_time(self):
+        for start in (0, 1700000000.1, 1700000000.123):
+            for step in (0.1, 0.01):
+                gear = np.arange(700) // 7 % 5
+                rows = [f"{start + k * step:.6f},{g},1" for k, g in enumerate(gear)]
+                part = self.recording("time,gear,m\n" + "\n".join(rows), {"gear": {"channel": "gear", "hold": True}}, step=step)[0]
+                self.assertEqual(part["u"]["gear"].tolist(), gear.tolist())
+
+    def test_a_state_is_unknown_after_a_hole_until_its_next_sample(self):
+        rows = [f"{t},{t},{ {0: 1, 200: 5}.get(t, '')},1" for t in range(300) if not 100 <= t < 150]
+        parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
+        self.assertEqual([(p["t"][0], p["t"][-1], set(p["u"]["gear"])) for p in parts], [(0, 99, {1}), (200, 299, {5})])
+
     def test_mf4_states_and_channels_in_two_groups(self):
         try:
             from asammdf import MDF, Signal
@@ -578,6 +605,11 @@ class CalfitTest(unittest.TestCase):
         with self.assertRaisesRegex(calfit.JobError, 'write the one you want as "0:m"'):
             calfit.read_mf4(self.dir / "a.mf4", ["m"], None)
         self.assertEqual(calfit.read_mf4(self.dir / "a.mf4", ["1:m"], None)["1:m"][1][3], 6)
+
+    def test_two_spellings_of_one_path_are_one_recording(self):
+        job = self.map_job()
+        job.write_text(job.read_text(encoding="utf-8").replace('"r*.csv"', '"./r*.csv"').replace('"r4.csv"', '"././r4.csv"'), encoding="utf-8")
+        self.assertEqual(self.run_tool("fit", job, "--quick")[0], 0)
 
     def test_names_with_brackets_are_found(self):
         folder = self.dir / "bench [2024]"

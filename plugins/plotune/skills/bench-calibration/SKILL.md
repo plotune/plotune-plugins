@@ -47,7 +47,7 @@ Do not guess 4 or 5 silently. State what you assumed.
 |---|---|---|
 | kept | Too little data reached this table cell. It has its start value | Record that operating point, or accept the old value. Look for a jump next to fitted cells |
 | not settled | Other recordings give a clearly different value, or two values trade off against each other | Do not read it as a physical constant. Fix one of the two at a known value |
-| not cross-checked | Only two or three recordings reached this cell | Record that operating point again |
+| not cross-checked | Too little data is left in this cell once some recordings are left out, so nothing confirms it | Record that operating point again |
 | at its limit | The fit wanted to go further | The limit is wrong, or the formula lacks an effect |
 
 - `calibration-rejected.dcm` means the values failed: no better than the start values, outside the tolerance more than half the time, an error above `max_error`, or moments where the model gives no number. Say so first. Never rename it.

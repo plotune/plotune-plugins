@@ -19,6 +19,7 @@ import re
 import sys
 import traceback
 from concurrent.futures import ProcessPoolExecutor
+from itertools import takewhile
 from pathlib import Path
 
 import numpy as np
@@ -128,7 +129,8 @@ class Conversion:
 
     def raw(self, phys):
         b, c, e, f = self.c
-        return (b * phys + c) / (e * phys + f)
+        with np.errstate(divide="ignore"):
+            return (b * phys + c) / (e * phys + f)
 
     def phys(self, raw):
         b, c, e, f = self.c
@@ -150,8 +152,8 @@ class Characteristic:
         self.data_type = layouts.get(tokens[4])
         self.count = None  # of a VAL_BLK
         for keyword, most in (("MATRIX_DIM", 3), ("NUMBER", 1)):
-            sizes = [int(t) for t in after(tokens[9:], keyword, most) or [] if t.isdigit()]
-            self.count = int(np.prod(sizes)) if sizes else self.count
+            sizes = [int(t) for t in takewhile(str.isdigit, after(tokens[9:], keyword, most) or [])]
+            self.count = int(np.prod(sizes)) or self.count if sizes else self.count
         self.read_only = after(tokens, "READ_ONLY", 0) is not None
         unit = after(tokens, "PHYS_UNIT")
         self.unit = str(unit[0]) if unit else self.conversion.unit
@@ -309,6 +311,9 @@ def read_csv(path, channels, time):
     missing = [c for c in [time, *channels] if c not in names]
     if missing:
         raise JobError(f"{path}: no channel {', '.join(missing)}; it has {', '.join(names)}")
+    double = [c for c in [time, *channels] if names.count(c) > 1]
+    if double:
+        raise JobError(f"{path}: more than one column is called {', '.join(double)}")
     if delimiter != "," and re.search(r"\d,\d", text):
         text = text.replace(",", ".")
     rows = [row for row in text.splitlines() if row.strip()]
@@ -364,6 +369,11 @@ def read_mf4(path, channels, _time):
 READERS = {".csv": read_csv, ".tsv": read_csv, ".txt": read_csv, ".pltx": read_pltx, ".mf4": read_mf4, ".mdf": read_mf4}
 
 
+def clock_noise(times, step):
+    """How far apart two equal times can be: Unix time in seconds is only exact to 2.4e-7 s."""
+    return max(1e-9 * step, 4 * float(np.spacing(np.nanmax(np.abs(times)))))
+
+
 def on_grid(t, v, grid, step, hold, max_gap):
     """One channel at the grid times; NaN where the recording has a gap. A held signal may be logged only when it changes."""
     good = np.isfinite(t) & np.isfinite(v)
@@ -374,7 +384,7 @@ def on_grid(t, v, grid, step, hold, max_gap):
         raise JobError("time goes backwards")
     spacing = float(np.median(np.diff(t))) if len(t) > 1 else step
     limit = max_gap or max(3 * step, 5 * spacing)
-    i = np.clip(np.searchsorted(t, grid + 1e-9 * step, "right") - 1, 0, len(t) - 1)
+    i = np.clip(np.searchsorted(t, grid + clock_noise(grid, step), "right") - 1, 0, len(t) - 1)
     j = np.minimum(i + 1, len(t) - 1)
     if hold:
         return np.where(grid < t[0] - step / 2, np.nan, v[i])
@@ -418,7 +428,7 @@ def load_recording(path, job):
         if (end - start) / step > 5e7 or (
                 (end - start) / step > 1e6 and np.nanmax(np.diff(np.unique(np.concatenate([data[c][0][np.isfinite(data[c][0])] for c in timed])))) > 0.9 * (end - start)):
             raise JobError(f"its times run from {start:.10g} to {end:.10g} s; is there a stray time stamp? Split the file at a long pause")
-        grid = start + step * np.arange(int(np.floor((end - start) / step + 1e-6)) + 1)
+        grid = start + step * np.arange(int(np.floor((end - start + clock_noise([start, end], step)) / step)) + 1)
         take = lambda s: on_grid(*data[s["channel"]], grid, step, s.get("hold", False), job.get("max_gap_s"))
         u = {k: take(s) for k, s in job["signals"].items()}
         m = {k: take(s) for k, s in job["compare"].items()}
@@ -426,13 +436,22 @@ def load_recording(path, job):
         raise JobError(str(exc) if str(path) in str(exc) else f"{path}: {exc}") from exc
     except Exception as exc:  # the readers of the packages have errors of their own
         raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
-    good = np.all([np.isfinite(v) for v in u.values()], axis=0)
     # A held input never shows a hole, so where nothing else was logged the recording is split as well.
     logged = [u[k] for k, s in job["signals"].items() if not s.get("hold")] + [m[k] for k, s in job["compare"].items() if not s.get("hold")]
     if not logged:
         every = np.unique(np.concatenate([t[np.isfinite(t) & np.isfinite(v)] for t, v in data.values()]))
         logged = [on_grid(every, np.zeros(len(every)), grid, step, False, job.get("max_gap_s"))]
-    good &= np.any([np.isfinite(v) for v in logged], axis=0)
+    present = np.any([np.isfinite(v) for v in logged], axis=0)
+    # A state may have changed in a hole of the whole recording, so it is unknown until its next sample.
+    edges = np.flatnonzero(np.diff(np.concatenate([[True], present, [True]]).astype(int)) == -1)
+    for signals, values in ((job["signals"], u), (job["compare"], m)):
+        for k in (k for k, s in signals.items() if s.get("hold")):
+            t, v = data[signals[k]["channel"]]
+            t = t[np.isfinite(t) & np.isfinite(v)]
+            for a in edges:
+                following = t[t > grid[a] - step / 2]
+                values[k][a:np.searchsorted(grid, following[0] - clock_noise(grid, step)) if len(following) else None] = np.nan
+    good = present & np.all([np.isfinite(v) for v in u.values()], axis=0)
     ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
     parts, i, name = [], 0, Path(path).name
     while i < len(grid):
@@ -481,6 +500,7 @@ class Cal:
         self.axes = {n: (axis(t["x"]), axis(t["y"])) for n, t in tables.items()}
         self.broken = {n: t["broken"] for n, t in tables.items() if "broken" in t}
         self.recent = []
+        self.measured = None  # without memory, a sample counts only where an output was measured
         self.columns = 1  # how many recordings or samples the current call covers
         self.rows = np.arange(rows)[:, None]
         self.count, self.owner = count, owner
@@ -523,7 +543,7 @@ class Cal:
         """Adds the interpolation weights to the count of samples per recording and cell."""
         flat = self.count.setdefault(name, np.zeros((self.owner[1], self.v[name][0].size)))
         cells, weight = np.broadcast_to(cells[0], self.columns), np.broadcast_to(weight[0], self.columns)
-        np.add.at(flat, (self.owner[0][:self.columns], cells), weight)
+        np.add.at(flat, (self.owner[0][:self.columns], cells), weight if self.measured is None else weight * self.measured)
 
     def curve(self, name, x):
         """Linear interpolation, held at the ends."""
@@ -614,7 +634,7 @@ class Batch:
                     if owner:
                         cal.owner = (owner[0][a:a + size], owner[1])
                     m = self.m[:, a:a + size]
-                    cal.columns = m.shape[1]
+                    cal.columns, cal.measured = m.shape[1], np.isfinite(m).any(0)
                     yield self._checked(self._call(self.model.predict, u, cal), rows, m.shape[1]), m, a
                 return
             first = {o: self.m[i, 0][None] for i, o in enumerate(self.outputs)}
@@ -803,6 +823,10 @@ class Job:
             s.setdefault("unit", "")
         self.j = j
         self.out = (self.dir / j.get("out", "calibration")).resolve()
+        try:
+            self.name = Path(os.path.relpath(self.path, self.out)).as_posix()
+        except ValueError:  # another drive on Windows
+            self.name = str(self.path)
         self.model_path = self.dir / j["model"]
         self.a2l, self.epk = read_a2l(self.dir / j["a2l"])
         self.tables = read_dcm(self.dir / j["start"]) if j.get("start") else {}
@@ -856,12 +880,18 @@ class Job:
                 self.notes.append(f"{name}: {len(table[axis])} {axis} axis points, the A2L has room for {most}; the panel refuses the table if the ECU uses more")
         if c.kind == "VAL_BLK" and c.count and table["values"].size != c.count:
             raise JobError(f"{name}: {table['values'].size} values, the A2L says {c.count}")
+        # An ECU stores a limit of 0.3 as 0.30000001, and the panel exports it like that and then refuses it.
+        close = 2 * float(np.finfo(FLOATS[c.data_type]).eps) if c.data_type in FLOATS else 1e-9
+        for limit in (c.lower, c.upper):
+            table["values"] = np.where(np.abs(table["values"] - limit) <= close * abs(limit), limit, table["values"])
         lower, upper = max(c.lower, item.get("min", -np.inf)), min(c.upper, item.get("max", np.inf))
         if not lower < upper:
             raise JobError(f"{name}: min and max leave no room inside the A2L limits {c.lower:g} to {c.upper:g}")
         if np.any(table["values"] < lower) or np.any(table["values"] > upper):
             self.notes.append(f"{name}: the start value is outside {lower:g} to {upper:g}; where it is fitted, the fit starts at the limit")
         self.limits[name] = (lower, upper)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", name):
+            self.notes.append(f"{name}: the Calibration panel cannot read a DCM file with this name in it")
 
     def _files(self, patterns):
         patterns = [patterns] if isinstance(patterns, str) else patterns
@@ -871,7 +901,7 @@ class Job:
             hits = [str(exact)] if exact.is_file() else sorted(glob.glob(os.path.join(glob.escape(str(self.dir)), pattern), recursive=True))
             if not hits:
                 raise JobError(f"no recording matches {pattern}")
-            out += hits
+            out += [os.path.normpath(hit) for hit in hits]  # one spelling per file
         return sorted(set(out))
 
     def _recordings(self):
@@ -895,10 +925,10 @@ class Job:
                 raise JobError(f"out needs a folder of its own; {Path(f).name} lies in it")
         if self.out.exists() and any(self.out.iterdir()):
             try:
-                owner = json.loads((self.out / "fit.json").read_text(encoding="utf-8")).get("job", self.path.name)
+                owner = json.loads((self.out / "fit.json").read_text(encoding="utf-8")).get("job", self.name)
             except (OSError, ValueError, AttributeError):
                 raise JobError(f"{self.out} has files of something else in it; give another out folder") from None
-            if owner != self.path.name:
+            if owner != self.name:
                 raise JobError(f"{self.out} has the results of {owner}; give this job another out folder")
         self.hash, owner = {}, {}
         for f in self.fit_files + self.check_files:
@@ -1132,7 +1162,7 @@ def command_fit(args):
     today = Batch(all_parts, _worker["model"], job.j).predict(Cal(job.tables))
     if Job(job.path).digest() != digest:
         raise JobError("the job, the model, the A2L, the start DCM or a recording changed during the fit; run fit again")
-    result = {"job": job.path.name, "digest": digest, "old_values": job.old_values, "fit_recordings": order, "quick": args.quick, "notes": job.notes,
+    result = {"job": job.name, "digest": digest, "old_values": job.old_values, "fit_recordings": order, "quick": args.quick, "notes": job.notes,
               "check_recordings": [Path(f).name for f in job.check_files],
               "seconds": float(sum(len(p["t"]) for p in all_parts) * job.j["step_s"]),
               "today": score(all_parts, today, compare), "fit": score(all_parts, whole["predicted"], compare),
@@ -1317,7 +1347,7 @@ def report(job, r, dcm):
     lines += ["", "## Where not to rely on it", ""]
     weak = []
     words = {"kept": "not enough data, start value kept", "unsettled": "not settled: other recordings give a clearly different value", "at limit": "at its limit: the model may be missing something",
-             "not cross-checked": "only two or three recordings reached it, so it was not checked against the others"}
+             "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
     for name, c in flag_counts(r).items():
         size = np.asarray(r["values"][name]["flag"], object).size
         weak += [f"- `{name}`: {f'{n} of {size} cells ' if size > 1 else ''}{words[flag]}" for flag, n in c.items()]
