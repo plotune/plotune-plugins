@@ -398,7 +398,8 @@ def load_recording(path, job):
         start = min(np.nanmin(data[c][0]) for c in timed)
         end = max(np.nanmax(data[c][0]) for c in timed)
         step = job["step_s"]
-        if (end - start) / step > min(5e7, max(1e6, 100 * max(len(t) for t, _ in data.values()))):
+        if (end - start) / step > 5e7 or (
+                (end - start) / step > 1e6 and np.diff(np.unique(np.concatenate([data[c][0] for c in timed]))).max() > 0.9 * (end - start)):
             raise JobError(f"its times run from {start:.10g} to {end:.10g} s; is there a stray time stamp?")
         grid = start + step * np.arange(int(np.floor((end - start) / step + 1e-6)) + 1)
         take = lambda s: on_grid(*data[s["channel"]], grid, step, s.get("hold", False), job.get("max_gap_s"))
@@ -437,7 +438,7 @@ def load_recording(path, job):
         whole, usual = grid[-1] - grid[0], np.median(np.diff(t)) if len(t) > 1 else np.inf
         holes = np.diff(np.append(t, max(grid[-1], t[-1])))
         k = int(np.argmax(holes))
-        if holes[k] > 0.05 * whole and holes[k] > 20 * usual or holes[-1] > 0.1 * whole:
+        if holes[k] > min(0.05 * whole, 100 * step) and holes[k] > 20 * usual or holes[-1] > 0.1 * whole:
             k = k if holes[k] > 20 * usual else len(holes) - 1
             notes.append(f"{name}: {c} has no value for {holes[k]:.10g} s after {t[k]:.10g} s and was held; right only if it is logged on change")
     if kept > 0.98:
@@ -562,7 +563,6 @@ class Batch:
             self.m = np.stack([np.concatenate([p["m"][o] for p in self.parts]) for o in self.outputs])
             self.owner = (np.repeat(part_owner, self.lengths), len(files))
         self.samples = int(self.lengths.sum())
-        self.wider = {}  # {cell: factor} for values whose effect drowns in rounding with the usual difference step
         for v in [*self.u.values(), self.m]:
             v.flags.writeable = False  # a model that changes its inputs in place gets an error, not changed recordings
 
@@ -656,35 +656,29 @@ class Batch:
         flush()
         return H, g, total
 
+    def _effect(self, tables, free, p, k, h):
+        """The largest change of any output, as a share of its size, when value k[i] moves by h[i]."""
+        shifted = np.repeat(p[None], len(k) + 1, 0)
+        shifted[np.arange(len(k)) + 1, k] += h
+        change, scale = np.zeros((len(self.outputs), len(k))), np.zeros(len(self.outputs))
+        for y, _, _ in self.run(Cal(tables, free, shifted)):
+            change = np.maximum(change, np.abs(y[:, 1:] - y[:, :1]).max(2))
+            scale = np.maximum(scale, np.abs(y[:, 0]).max(1))
+        return (change / np.maximum(scale, 1e-300)[:, None]).max(0)
+
     def _steps(self, tables, free, p, lower, upper):
-        """The finite-difference steps. One that changes no output visibly is widened: beside a pressure of 1e5 Pa
-        the effect of a tiny step is lost in rounding, and the value would look as if it did nothing."""
-        base = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
-        most = np.maximum(base, 0.01 * (upper - lower))
-        size = lambda: np.minimum(base * [self.wider.get(cell, 1.0) for cell in free], most)
-        signed = lambda h: np.where(p + h > upper, -h, h)
-        look = [k for k, cell in enumerate(free) if cell not in self.wider]
-        while look:
-            h = signed(size())
-            shifted = np.repeat(p[None], len(look) + 1, 0)
-            shifted[np.arange(len(look)) + 1, look] += h[look]
-            change, scale = np.zeros((len(self.outputs), len(look))), np.zeros(len(self.outputs))
-            for y, m, _ in self.run(Cal(tables, free, shifted)):
-                change = np.maximum(change, np.abs(y[:, 1:] - y[:, :1]).max(2))
-                scale = np.maximum(scale, np.abs(y[:, 0]).max(1))
-            seen = (change / np.maximum(scale, 1e-300)[:, None]).max(0)
-            again = []
-            for k, effect in zip(look, seen):
-                factor = self.wider.get(free[k], 1.0)
-                if not np.isfinite(effect):  # too wide: the model blew up
-                    self.wider[free[k]] = max(factor / 100, 1.0)
-                else:
-                    self.wider[free[k]] = factor
-                    if effect < 1e-9 and size()[k] < most[k] and factor < 1e20:
-                        self.wider[free[k]] = factor * 100
-                        again.append(k)
-            look = again
-        return signed(size())
+        """The finite-difference steps. One that changes no output visibly is widened for this one point: beside a pressure
+        of 1e5 Pa the effect of a tiny step is lost in rounding, and the value would look as if it did nothing."""
+        h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
+        signed = lambda h, k: np.where(p[k] + h > upper[k], -h, h)
+        every = np.arange(len(p))
+        unseen = every[self._effect(tables, free, p, every, signed(h, every)) < 1e-9]
+        if len(unseen):
+            wider = np.minimum(h[unseen] * 100.0 ** np.arange(1, 11)[:, None], np.maximum(h[unseen], 0.01 * (upper - lower)[unseen]))
+            effect = self._effect(tables, free, p, np.tile(unseen, 10), signed(wider, unseen).ravel()).reshape(10, -1)
+            seen = np.isfinite(effect) & (effect >= 1e-9)
+            h[unseen] = np.where(seen.any(0), wider[seen.argmax(0), np.arange(len(unseen))], h[unseen])
+        return signed(h, every)
 
     def predict(self, cal):
         """{part name: {output: values}} for the first candidate."""
@@ -932,7 +926,7 @@ def standard_errors(batch, tables, free, p, lower, upper):
     sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
     # A direction the data does not see at all, such as two values that only act as a sum, leaves its values free.
     free_to_move = (direction[:, ~sure] ** 2).sum(1) > 1e-3
-    return np.where(free_to_move, upper - lower, sigma)
+    return np.where(free_to_move, upper - lower, sigma), np.diag(H) == 0
 
 
 def coverage(batch, tables):
@@ -1011,8 +1005,8 @@ def _fit_part(args):
         rest = Batch([q for q in _worker["parts"] if q["file"] in leave_out], model, job.j)
         return {"values": values, "predicted": rest.predict(Cal(tables)), "free": free}
     predicted = batch.predict(Cal(tables))
-    sigma = standard_errors(batch, job.tables, free, p, lower, upper)
-    return {"values": values, "unstable": bool(gained or lost), "kept": kept, "free": free, "sigma": sigma, "ended": ended, "predicted": predicted}
+    sigma, idle = standard_errors(batch, job.tables, free, p, lower, upper)
+    return {"values": values, "unstable": bool(gained or lost), "kept": kept, "free": free, "sigma": sigma, "idle": {cell for cell, i in zip(free, idle) if i}, "ended": ended, "predicted": predicted}
 
 
 # ───────────── scores ─────────────
@@ -1126,7 +1120,7 @@ def command_fit(args):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
                 flags[index] = "unsettled"
-            if moves[index] < upper - lower and any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
+            if (name, index) not in whole["idle"] and any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
                 flags[index] = "at limit"
         result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
     job.out.mkdir(parents=True, exist_ok=True)

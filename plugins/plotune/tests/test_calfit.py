@@ -335,6 +335,27 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(values["C_C"]["value"][0], 1e6, delta=2e4)
         self.assertAlmostEqual(values["C_R"]["value"][0], 0.3, delta=0.002)
 
+    def test_a_value_without_effect_only_at_the_start_is_fitted(self):
+        """The gain starts at 0, so at first nothing depends on the other value."""
+        text = (self.dir / "ecu.a2l").read_text(encoding="utf-8").replace("CM_RAT 0 1", "CM_ID 0 100").replace("VALUE 0x10 RL_W", "VALUE 0x10 RL_F")
+        x = np.linspace(0, 30, 300)
+        for formula, z in (("cal['C_R'] * np.exp(-u['x'] / cal['C_C'])", 40 * np.exp(-x / 8)), ("cal['C_R'] * u['x'] / (cal['C_C'] + u['x'])", 40 * x / (8 + x))):
+            for limits in ("1 1e6", "1 1e12"):
+                with self.subTest(formula=formula, limits=limits):
+                    (self.dir / "ecu.a2l").write_text(text.replace("CM_ID 1 1000000", f"CM_ID {limits}"), encoding="utf-8")
+                    for k in range(4):
+                        self.csv(f"r{k}.csv", time=np.arange(300.0), x=x, z=100 + z + self.random.normal(0, 0.01, 300))
+                    self.run_tool("fit", self.job(f'import numpy as np\ndef predict(u, cal):\n    return {{"z": 100 + {formula}}}\n', step_s=1.0,
+                                  signals={"x": "x"}, check="r3.csv", compare={"z": {"channel": "z", "tolerance": 1}},
+                                  fit=[{"name": "C_R", "start": 0}, {"name": "C_C", "start": 5}]))
+                    values = self.result()["values"]
+                    self.assertAlmostEqual(values["C_R"]["value"][0], 40, delta=0.1)
+                    self.assertAlmostEqual(values["C_C"]["value"][0], 8, delta=0.1)
+
+    def test_a_value_far_beyond_its_limit_is_marked(self):
+        self.run_tool("fit", self.line_job({"name": "C_C", "start": 5, "max": 10}, slope=50))
+        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["at limit"])
+
     def test_a_heater_that_starts_at_zero_in_equilibrium_is_fitted(self):
         for k in range(4):
             t = [293.0]
@@ -478,6 +499,12 @@ class CalfitTest(unittest.TestCase):
         path.write_text("time,i,m\n" + "\n".join(row for k, row in enumerate(rows) if not 200 <= k < 400), encoding="utf-8")
         job["compare"]["m"]["hold"] = True
         self.assertEqual(len(calfit.load_recording(path, job)[0]), 2)
+
+    def test_a_stray_time_stamp_is_refused_and_a_fine_step_is_not(self):
+        rows = "\n".join(f"{t},1,1" for t in range(1800))
+        self.assertGreater(len(self.recording("time,a,m\n" + rows, {"a": {"channel": "a"}}, step=0.001)[0]["t"]), 1.7e6)
+        with self.assertRaisesRegex(calfit.JobError, "stray"):
+            self.recording("time,a,m\n" + rows + "\n3000000,1,1", {"a": {"channel": "a"}})
 
     def test_a_state_signal_is_held_and_a_fast_signal_is_averaged(self):
         rows = [f"{t / 4},{4 if t > 41 else 3},{(-1) ** t}" for t in range(120)]
