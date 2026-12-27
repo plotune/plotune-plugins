@@ -1490,8 +1490,8 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
         moves = np.where(np.abs(direction) > 1e-8, np.abs(direction), 0)[seen][:, ~sure] / (scale * np.abs(p))[seen, None]
         free_to_move[seen] |= (moves > 0.05 * np.maximum(moves.max(0), 1e-300)).any(1)
         # Beside a correction near 0, which moves by many times itself, that is little: how far until the first one is at a limit?
-        way = np.where(np.abs(direction[:, ~sure]) > 1e-3, np.abs(direction[:, ~sure]), 0) / scale[:, None]
-        with np.errstate(divide="ignore", over="ignore"):
+        way = np.where((np.abs(direction[:, ~sure]) > 1e-3) & ~no_slope[:, None], np.abs(direction[:, ~sure]), 0) / scale[:, None]
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             far = way * ((upper - lower)[:, None] / way).min(0)
         free_to_move[seen] |= (far > 0.05 * np.abs(p)[:, None])[seen].any(1)
     room = upper - lower
@@ -1687,13 +1687,17 @@ def other_starts(job, batch, best, begin, log):
     while waiting:
         name = waiting.pop(0)
         cells = groups[name]
-        begin = found_since(job, batch, first, best, {(name, index) for index in cells})
         least, most = job.limits[name]
-        ways = other_values(batch, begin[name], cells, least, most)
-        whole = list(np.ndindex(begin[name].shape))
-        if job.a2l[name].kind in ("CURVE", "MAP") and len(cells) < len(whole):  # with the rest where it was, a single cell may lead nowhere
-            ways += other_values(batch, begin[name], whole, least, most)
-        for words, values in ways:
+        whole = list(np.ndindex(first[name].shape))
+        since = found_since(job, batch, first, best, {(name, index) for index in cells})
+        ways = []
+        # What has been found since can be wrong as well, such as a lower limit that took over the part of the upper one.
+        for begin in [since] if since is first else [since, first]:
+            others = other_values(batch, begin[name], cells, least, most)
+            if job.a2l[name].kind in ("CURVE", "MAP") and len(cells) < len(whole):  # with the rest where it was, a single cell may lead nowhere
+                others += other_values(batch, begin[name], whole, least, most)
+            ways += [(words, begin, values) for words, values in others]
+        for words, begin, values in ways:
             trial = {**{n: v.copy() for n, v in begin.items()}, name: values}
             if np.array_equal(trial[name], begin[name]):
                 continue
@@ -1759,6 +1763,8 @@ def found_since(job, batch, begin, best, trying):
         return begin
     _, lower, upper = job.start_vector(single)
     off, _ = batch.jumps(job.with_values(begin), single, np.clip([begin[n][i] for n, i in single], lower, upper), lower, upper)
+    if not off.any():
+        return begin
     begin = {n: v.copy() for n, v in begin.items()}
     for (n, i), yes in zip(single, off):
         if yes:

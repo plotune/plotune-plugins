@@ -516,8 +516,11 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(set(out[np.isfinite(out)].round(9)), {0, 100})
         self.assertEqual(np.isnan(out).sum(), 7)
 
-    def limit_job(self, model, make, fit, compare, a2l=("0 3 READ_ONLY", "0 500"), curve="-100 400"):
+    def limit_job(self, model, make, fit, compare, a2l=("0 3 READ_ONLY", "0 500"), curve="-100 400", block=0):
         (self.dir / "ecu.a2l").write_text(A2L.replace("C_LOCKED", "C_LIMIT").replace(*a2l).replace("CM_ID -100 400", f"CM_ID {curve}"), encoding="utf-8")
+        if block:
+            text = (self.dir / "ecu.a2l").read_text(encoding="utf-8")
+            (self.dir / "ecu.a2l").write_text(text.replace(f"MAP 0x10 RL_F 0 CM_ID {curve}", f"VAL_BLK 0x10 RL_F 0 CM_ID 0 500 NUMBER {block}"), encoding="utf-8")
         for k in range(7):
             self.csv(f"r{k}.csv", **make(k))
         job = self.job("import numpy as np\ndef predict(u, cal):\n    return " + model + "\n", step_s=1.0, signals={"x": "x", "n": "n"}, check="r6.csv", compare=compare, fit=fit)
@@ -1324,6 +1327,18 @@ class CalfitTest(unittest.TestCase):
             v = self.limit_job('{"z": %g * u["n"] * np.minimum(cal.curve("C_CURVE", u["x"]), cal["C_LIMIT"])}' % scale, make,
                                [{"name": "C_CURVE", "x": X, "start": [3, 38, 73, 101]}, {"name": "C_LIMIT", "start": 1000}], {"z": {"channel": "z", "tolerance": 1500 * scale}}, a2l=("0 3 READ_ONLY", "0 1000"))
             self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 110, delta=1, msg=v)
+
+    def test_a_lower_limit_that_took_over_from_the_upper_one_is_let_go(self):
+        for seed in range(3):
+            self.random = np.random.default_rng(seed)
+            def make(k):
+                x = np.interp(np.arange(1500), np.arange(0, 1540, 30), self.random.uniform(0, 50, 52))
+                return dict(time=np.arange(1500.0), x=x, n=x, z=np.clip(4.37 * x, 12, 73) + self.random.normal(0, 1, 1500))
+            v = self.limit_job('{"z": np.clip(cal["C_C"] * u["x"], cal["C_LIMIT"], cal.block("C_MAP", 0))}', make,
+                               [{"name": "C_C", "start": 1, "max": 20}, {"name": "C_MAP", "start": [500]}, {"name": "C_LIMIT", "start": 0}], {"z": {"channel": "z", "tolerance": 10}},
+                               a2l=("0 3 READ_ONLY", "-100 100"), block=1)
+            self.assertAlmostEqual(v["C_C"]["value"][0], 4.37, delta=0.1, msg=v)
+            self.assertAlmostEqual(v["C_MAP"]["value"][0], 73, delta=1)
 
     def test_two_far_limits_in_one_block_are_found(self):
         for seed in range(4):
