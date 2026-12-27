@@ -704,6 +704,30 @@ class CalfitTest(unittest.TestCase):
             self.assertLess(self.result()["fit"]["z"]["mse"], 1)
             self.assertEqual((v["flag"], v["plus_minus"]), (["not smooth"], [1]))
 
+    def test_the_others_make_up_for_a_coarse_integer(self):
+        for layout, unit in (("RL_F", "CM_ID"), ("RL_W", "CM_FINE")):
+            text = A2L.replace("C_LOCKED", "C_LIMIT").replace("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_COARSE 0 5").replace('C_C "" VALUE 0x10 RL_F 0 CM_ID', f'C_C "" VALUE 0x10 {layout} 0 {unit}')
+            text = text.replace("  /begin RECORD_LAYOUT", '  /begin COMPU_METHOD CM_COARSE "" LINEAR "%6.2" "" COEFFS_LINEAR 0.02 0 /end COMPU_METHOD\n'
+                                '  /begin COMPU_METHOD CM_FINE "" LINEAR "%6.2" "" COEFFS_LINEAR 0.01 0 /end COMPU_METHOD\n  /begin RECORD_LAYOUT', 1)
+            (self.dir / "ecu.a2l").write_text(text, encoding="utf-8")
+            for k in range(7):
+                x = self.random.uniform(60, 100, 1000)
+                self.csv(f"r{k}.csv", time=np.arange(1000.0), x=x, z=1.229 * x + 10 + self.random.normal(0, 0.1, 1000))
+            job = self.job("def predict(u, cal):\n    return {'z': cal['C_LIMIT'] * u['x'] + cal['C_C']}\n", step_s=1.0, signals={"x": "x"}, check="r6.csv",
+                           compare={"z": {"channel": "z", "tolerance": 0.5}}, fit=[{"name": "C_LIMIT", "start": 1}, {"name": "C_C", "start": 5}])
+            self.assertEqual(self.run_tool("fit", job)[0], 0)
+            self.assertLess(self.result()["fit"]["z"]["mse"], 0.03)
+            self.assertIn("Rounding to the integer steps", " ".join(self.result()["notes"]))
+
+    def test_a_narrow_valley_is_followed_to_its_end(self):
+        def make(k):
+            x, n = self.random.uniform(1, 30, 3000), self.random.uniform(0, 1, 3000)
+            return dict(time=np.arange(3000.0), x=x, n=n, z=30 + 0.5 * x + 0.02 * x ** 2.2 + self.random.normal(0, 0.2, 3000))
+        v = self.limit_job('{"z": cal["C_LIMIT"] + cal["C_C"] * u["x"] / 10 + 0.02 * u["x"] ** (4 * cal["C_R"])}', make,
+                           [{"name": "C_LIMIT", "start": 10}, {"name": "C_C", "start": 1}, {"name": "C_R", "start": 0.2}], {"z": {"channel": "z", "tolerance": 1}},
+                           ("0 3 READ_ONLY", "0 500"))
+        self.assertAlmostEqual(v["C_R"]["value"][0], 0.55, delta=0.005)
+
     def test_a_value_of_zero_is_settled(self):
         def make(k):
             x, n = self.random.uniform(0, 30, 1200), self.random.uniform(0, 10, 1200)
@@ -1105,6 +1129,12 @@ class CalfitTest(unittest.TestCase):
     def test_the_row_in_a_message_is_the_line_of_the_file(self):
         with self.assertRaisesRegex(calfit.JobError, "row 6: .*ERR"):
             self.recording("time,a,m\n# one\n\n0,1,1\n1,1,1\n2,ERR,1\n", {"a": {"channel": "a"}})
+
+    def test_a_state_is_not_held_across_a_pause_of_everything(self):
+        path = self.dir / "one.csv"
+        path.write_text("time,gear,a,m\n" + "\n".join(f"{k / 10},1,1,1" for k in range(6000) if not 3000 < k < 3600), encoding="utf-8")
+        note = calfit.load_recording(path, {"step_s": 0.1, "signals": {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, "compare": {"m": {"channel": "m"}}})[2]
+        self.assertNotIn("was held", note)
 
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]

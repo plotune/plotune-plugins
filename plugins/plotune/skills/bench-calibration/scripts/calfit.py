@@ -28,7 +28,7 @@ import numpy as np
 MIN_CELL_SAMPLES = 20    # a table cell that saw less than this keeps its start value
 MIN_CELL_RECORDINGS = 2  # ... and so does one that only one recording reached
 UNSETTLED = 0.25         # a value that moves more than this share of itself between fits is flagged
-MAX_ITERATIONS = 40
+MAX_ITERATIONS = 400
 FOLDS = 3
 
 
@@ -620,11 +620,15 @@ def load_recording(path, job):
     notes = [f"{name}: {remark}"] if remark else []
     if 5 * step < apart < np.inf:
         notes.append(f"{name}: the samples are {apart:g} s apart, but step_s is {step:g}; is the time in seconds?")
+    pauses = np.clip(holes, grid[0], grid[-1])[np.isfinite(holes).all(1)]
+    paused = np.cumsum(np.stack([np.zeros(len(pauses)), pauses[:, 1] - pauses[:, 0]], 1).ravel()) if len(pauses) else np.zeros(1)
+    pauses = pauses.ravel() if len(pauses) else np.zeros(1)
     for c in sorted({s["channel"] for s in used if s.get("hold")}):
         t, v = data[c]
         t = t[np.isfinite(t) & np.isfinite(v)]
         whole, usual = grid[-1] - grid[0], np.median(np.diff(t)) if len(t) > 1 else np.inf
-        holes = np.diff(np.append(t, max(grid[-1], t[-1])))
+        t = np.append(t, max(grid[-1], t[-1]))
+        holes = np.diff(t) - np.diff(np.interp(t, pauses, paused))  # in a pause of the whole recording nothing was held
         k = int(np.argmax(holes))
         if holes[k] > min(0.05 * whole, 100 * step) and holes[k] > 20 * usual or holes[-1] > 0.1 * whole:
             k = k if holes[k] > 20 * usual else len(holes) - 1
@@ -1018,6 +1022,7 @@ def bounded_step(H, g, damping, moves, low, high, again):
 def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS):
     """Levenberg-Marquardt inside the limits. Returns the values, and whether the search came to an end."""
     p, damping, small = start.copy(), 1e-2, 0
+    earlier = p  # the values two steps ago
     best = float(batch.errors(Cal(tables, free, p[None]))[0])
     if not np.isfinite(best):
         for name, predicted in batch.predict(Cal(tables, free, p[None])).items():
@@ -1048,12 +1053,18 @@ def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS)
                 break
             damping *= 1000
         if improved:  # where the model is far from linear in its values the step is too short: try going further
-            further = np.clip(p + np.outer([0.5, 1, 2, 4, 8, 16, 32], p - last), lower, upper)
+            # In a narrow valley the steps go from side to side, and two of them together point along it.
+            further = np.clip(np.concatenate([p + np.outer([0.5, 1, 2, 4, 8, 16, 32], p - last), p + np.outer([1, 3, 10, 30, 100], p - earlier)]), lower, upper)
             errors = batch.errors(Cal(tables, free, further))
             k = int(np.argmin(errors))
             if errors[k] < best:
                 p, best = further[k], float(errors[k])
-            small = small + 1 if best > before * (1 - 1e-3) else 0
+            earlier = last
+            # Small steps are the end, or the way along a narrow valley: then the slope still promises more than noise.
+            step = bounded_step(H, g, 1e-9, moves, lower - last, upper - last, True)
+            promised = -(2 * g @ step + step @ H @ step) / before
+            done = best > before * (1 - 1e-5) or best > before * (1 - 1e-3) and promised < max(0.1 / batch.compared, 1e-5)
+            small = small + 1 if done else 0
         if log:
             log(f"  step {iteration + 1}: error {np.sqrt(best / batch.compared):.4f} tolerances (rms)")
         if not improved or small >= 2:
@@ -1574,7 +1585,39 @@ def other_starts(job, batch, best, begin, log):
     return best
 
 
-def rounded(job, batch, values, free):
+def rounded_together(job, batch, values, free):
+    """Values stored as integers rounded one after the other, the one where it matters most first, while the others make up
+    for it: a gain that ends at 1.22 instead of 1.229 needs another offset."""
+    old = job.with_values(values)
+    p, (_, lower, upper) = np.array([values[n][i] for n, i in free]), job.start_vector(free)
+    whole = np.array([job.a2l[n].data_type in INT_RANGE for n, _ in free])
+    store = lambda k, v: float(job.a2l[free[k][0]].stored(v, lower[k], upper[k]))
+    H, _, _ = batch.normal(old, free, p, lower, upper)
+    H = H + np.diag(1e-9 * np.diag(H) + 1e-300)
+    step = np.zeros(len(p))
+    for k in np.flatnonzero(whole):
+        c = job.a2l[free[k][0]].conversion
+        step[k] = abs(c.phys(c.raw(p[k]) + 1) - p[k])
+    rest = np.ones(len(p), bool)
+    for k in sorted(np.flatnonzero(whole), key=lambda k: -step[k] ** 2 * H[k, k]):
+        rest[k] = False
+        change = store(k, p[k]) - p[k]
+        p[k] += change
+        if rest.any():
+            p[rest] = np.clip(p[rest] - np.linalg.lstsq(H[np.ix_(rest, rest)], H[rest, k] * change, rcond=1e-12)[0], lower[rest], upper[rest])
+    if rest.any():
+        cells = [cell for cell, yes in zip(free, rest) if yes]
+        now = {n: v.copy() for n, v in values.items()}
+        for (n, i), v in zip(free, p):
+            now[n][i] = v
+        p[rest] = fit(batch, job.with_values(now), cells, p[rest], lower[rest], upper[rest], most=20)[0]
+    now = {n: v.copy() for n, v in values.items()}
+    for k, (n, i) in enumerate(free):
+        now[n][i] = store(k, p[k])
+    return now
+
+
+def rounded(job, batch, exact, values, free):
     """Values stored as integers: the raw value beside the nearest one, where the error is smaller. A counter that has to
     reach 15 is found anywhere above 14, and 14.3 would become 14. Also returns {cell: its raw step} and the cells that the
     model counts in whole steps."""
@@ -1582,6 +1625,14 @@ def rounded(job, batch, values, free):
     if not whole:
         return values, {}, set()
     values = {n: v.copy() for n, v in values.items()}
+    try:
+        together = rounded_together(job, batch, {n: np.where(np.isin(np.arange(v.size).reshape(v.shape), [np.ravel_multi_index(i, v.shape) for m, i in free if m == n]), exact[n], v)
+                                                 for n, v in values.items()}, free)
+        error = lambda v: float(batch.errors(Cal(job.with_values(v)))[0])
+        if error(together) < error(values):
+            values = together
+    except (JobError, np.linalg.LinAlgError):
+        pass
 
     def beside(n, i, by):
         c = job.a2l[n]
@@ -1624,13 +1675,14 @@ def _fit_part(args):
     if not free and not leave_out:
         raise JobError(f"no cell of the tables to fit changes an output in {MIN_CELL_SAMPLES} samples or more, from at least {MIN_CELL_RECORDINGS} recordings; a cell that only one recording reaches is not fitted")
     kept = {n: [list(i) for i in np.ndindex(v.shape) if (n, i) not in set(free)] for n, v in values.items()}
+    exact = values
     values = {n: job.a2l[n].stored(v, *job.limits[n]) for n, v in values.items()}
     for name, cells in kept.items():  # a kept cell stays exactly as it was
         for index in map(tuple, cells):
             values[name][index] = v = job.tables[name]["values"][index]
             if not leave_out and not job.a2l[name].widest[0] <= v <= job.a2l[name].widest[1]:
                 raise JobError(f"{name}, cell {list(index)}: too little data to fit it, and its start value {v:g} is outside the A2L limits")
-    values, raw_steps, counted = rounded(job, batch, values, free)
+    values, raw_steps, counted = rounded(job, batch, exact, values, free)
     if best:
         best["no_effect"] -= counted
         best["jumps"] |= counted
@@ -1639,12 +1691,13 @@ def _fit_part(args):
         rest = Batch([q for q in _worker["parts"] if q["file"] in leave_out], model, job.j)
         return {"values": values, "predicted": rest.predict(Cal(tables)), "free": [cell for cell in free if cell not in best["no_effect"]]}
     predicted = batch.predict(Cal(tables))
+    before, after = (float(np.sqrt(batch.errors(Cal(job.with_values(v)))[0] / batch.compared)) for v in (exact, values))
     moving, lower, upper = best["moving"], best["lower"], best["upper"]
     batch.jumpy = frozenset(best["jumps"])
     sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])
     sigma = np.where(best["flat"], upper - lower, sigma)
     return {"values": values, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
-            "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted,
+            "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
             "rounding": {cell: h if cell in counted else h / 2 for cell, h in raw_steps.items()}}
 
 
@@ -1732,6 +1785,8 @@ def command_fit(args):
     if not whole["ended"]:
         job.notes.append(f"The search stopped after {MAX_ITERATIONS} steps while the error was still falling. "
                          "Start closer, or fix values that trade off against each other.")
+    if whole["coarse"]:
+        job.notes.append("Rounding to the integer steps of the ECU raises the error from {:.3g} to {:.3g} tolerances (rms). A finer conversion would help, not another model.".format(*whole["coarse"]))
     if whole["unstable"]:
         job.notes.append("Which table cells have enough data kept changing with the fitted values. Better start values help.")
     job.notes += _worker["notes"]
