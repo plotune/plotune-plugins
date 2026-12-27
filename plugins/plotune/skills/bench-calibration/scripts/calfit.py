@@ -1488,6 +1488,11 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     if seen.any() and not sure.all():
         moves = np.where(np.abs(direction) > 1e-8, np.abs(direction), 0)[seen][:, ~sure] / (scale * np.abs(p))[seen, None]
         free_to_move[seen] |= (moves > 0.05 * np.maximum(moves.max(0), 1e-300)).any(1)
+        # Beside a correction near 0, which moves by many times itself, that is little: how far until the first one is at a limit?
+        way = np.where(np.abs(direction[:, ~sure]) > 1e-3, np.abs(direction[:, ~sure]), 0) / scale[:, None]
+        with np.errstate(divide="ignore", over="ignore"):
+            far = way * ((upper - lower)[:, None] / way).min(0)
+        free_to_move[seen] |= (far > 0.05 * np.abs(p)[:, None])[seen].any(1)
     room = upper - lower
     if (~sure).sum() == 1:  # along the only such direction, one tight limit holds all the values that move with it
         way = np.where(free_to_move, direction[:, ~sure][:, 0] / scale, 0)
@@ -1588,7 +1593,7 @@ def solve(job, batch, begin, log):
         free, kept, helpers = free_cells(job, batch, job.with_values(begin))
     if not free:
         return None
-    last = 3
+    last = 8  # limits can come into effect one after the other
     for attempt in range(last + 1):
         moving = free + helpers
         _, lower, upper = job.start_vector(moving)
@@ -1611,6 +1616,7 @@ def solve(job, batch, begin, log):
         lost = [cell for cell in free if cell not in now]
         free = [cell for cell in free if cell in now]
         if attempt == last or not (gained or lost or set(more) - set(moving)) or not (free or gained):
+            free += [cell for cell in gained if cell in moving]  # fitted along with the others
             break
         free = free + gained
         helpers = [cell for cell in more if cell not in free]
@@ -1670,29 +1676,23 @@ def other_starts(job, batch, best, begin, log):
         name = item["name"]
         if job.a2l[name].kind in ("CURVE", "MAP") and name in seen:
             for k, index in enumerate(np.ndindex(begin[name].shape)):
-                if ((name, index) not in best["moving"] or (name, index) in best["no_effect"]) and seen[name][0][k] >= MIN_CELL_SAMPLES:
+                driven = seen[name][0][k] >= MIN_CELL_SAMPLES and ((name, index) not in best["moving"] or seen[name][1][k] >= MIN_CELL_RECORDINGS)
+                if ((name, index) not in best["free"] or (name, index) in best["no_effect"]) and driven:
                     groups.setdefault(name, []).append(index)
     if groups and log:
-        log(f"  trying other start values for {', '.join(groups)}, which {'have' if len(groups) > 1 else 'has'} no effect; this can take most of the time")
+        log(f"  trying other start values for {', '.join(groups)}, which {'have' if len(groups) > 1 else 'has'} no effect in some places; this can take most of the time")
     first, waiting, failed = begin, list(groups), []
     while waiting:
         name = waiting.pop(0)
         cells = groups[name]
         begin = found_since(job, batch, first, best, name)
         least, most = job.limits[name]
-        now = np.array([begin[name][index] for index in cells])
-        ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
-        far = max(abs(least), abs(most))
-        near = min(far, 2 * float(np.nanmax(np.abs(batch.m))))  # the limits can be absurdly wide
-        if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near:  # switched off with 0 or a very high value: no share of it leads anywhere
-            ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
-                     if least <= v <= most]
-        elif least < 0 < most:  # perhaps its sign is wrong
-            ways += [(f"{v:g}", np.full(len(cells), v)) for v in -np.sign(now.sum()) * near * np.array([0.01, 0.03, 0.1, 0.2, 0.4, 0.7]) if least <= v <= most]
+        ways = other_values(batch, begin[name], cells, least, most)
+        whole = list(np.ndindex(begin[name].shape))
+        if job.a2l[name].kind in ("CURVE", "MAP") and len(cells) < len(whole):  # with the rest where it was, a single cell may lead nowhere
+            ways += other_values(batch, begin[name], whole, least, most)
         for words, values in ways:
-            trial = {n: v.copy() for n, v in begin.items()}
-            for index, v in zip(cells, np.clip(values, least, most)):
-                trial[name][index] = v
+            trial = {**{n: v.copy() for n, v in begin.items()}, name: values}
             if np.array_equal(trial[name], begin[name]):
                 continue
             batch.jumpy = frozenset()
@@ -1721,10 +1721,31 @@ def other_starts(job, batch, best, begin, log):
             if found and clear(found["errors"], best["errors"]):
                 best = found
                 waiting, failed = waiting + failed, []  # one limit may be the reason why another was not found
-                break
+                if all((name, index) in best["free"] and (name, index) not in best["no_effect"] for index in cells):
+                    break  # or else the others only settled better, or a part of it was found
         else:
             failed.append(name)
     return best
+
+
+def other_values(batch, table, cells, least, most):
+    """What to try for the `cells` of a table: [(words, the table with it)]."""
+    now = np.array([table[index] for index in cells])
+    ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
+    far = max(abs(least), abs(most))
+    near = min(far, 2 * float(np.nanmax(np.abs(batch.m))))  # the limits can be absurdly wide
+    if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near:  # switched off with 0 or a very high value: no share of it leads anywhere
+        ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
+                 if least <= v <= most]
+    elif least < 0 < most:  # perhaps its sign is wrong
+        ways += [(f"{v:g}", np.full(len(cells), v)) for v in -np.sign(now.sum()) * near * np.array([0.01, 0.03, 0.1, 0.2, 0.4, 0.7]) if least <= v <= most]
+    out = []
+    for words, values in ways:
+        new = table.copy()
+        for index, v in zip(cells, np.clip(values, least, most)):
+            new[index] = v
+        out.append((words, new))
+    return out
 
 
 def found_since(job, batch, begin, best, trying):

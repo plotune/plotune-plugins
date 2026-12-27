@@ -1453,6 +1453,33 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(v["flag"], [""] * 4)
         self.assertLess(max(v["plus_minus"]), 0.02)
 
+    def test_a_cell_with_little_data_is_marked_beside_a_correction_near_zero(self):
+        def make(k):
+            x = np.repeat(self.random.uniform(0, 20, 60), 50)
+            x[1500:1505] = 30
+            return dict(time=np.arange(3000.0), x=x, n=x, z=np.interp(x, X, [300, 400, 500, 760]) + 30 + self.random.normal(0, 1, 3000))
+        v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) + cal["C_C"]}', make,
+                           [{"name": "C_CURVE", "x": X, "start": [326, 426, 526, 786]}, {"name": "C_C", "start": 4, "min": -300, "max": 300}],
+                           {"z": {"channel": "z", "tolerance": 5}}, curve="0 1200")
+        self.assertEqual(v["C_CURVE"]["flag"], ["unsettled"] * 4, v)
+
+    def test_every_cell_of_a_limit_curve_is_found(self):
+        def steps(low, high, hold):  # a new set point every `hold` seconds, reached within 20
+            y = np.repeat(self.random.uniform(low, high, 1000 // hold + 1), hold)[:1000]
+            return np.convolve(np.r_[np.full(19, y[0]), y], np.ones(20) / 20, "valid")
+        for seed in (10, 38, 168):  # the last limit cell was found late, or not at all
+            self.random = np.random.default_rng(seed)
+            for k in range(5):
+                x, n = steps(0, 30, 150), steps(0, 30, 80)
+                z = np.minimum(np.interp(n, X, [10, 70, 130, 160]), np.interp(x, X, [110, 110, 77, 33]))
+                self.csv(f"r{k}.csv", time=np.arange(1000.0), x=x, n=n, z=z + self.random.normal(0, 1, 1000))
+            job = self.job('import numpy as np\ndef predict(u, cal):\n    return {"z": np.minimum(cal.map("C_MAP", u["n"], u["x"] * 0), cal.curve("C_CURVE", u["x"]))}\n',
+                           step_s=1.0, signals={"x": "x", "n": "n"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 4}},
+                           fit=[{"name": "C_CURVE", "x": X, "start": 400}, {"name": "C_MAP", "x": X, "y": [0, 1], "start": [[8, 8], [56, 56], [104, 104], [128, 128]]}])
+            code, out = self.run_tool("fit", job, "--quick")
+            self.assertEqual(code, 0, out)
+            np.testing.assert_allclose(self.result()["values"]["C_CURVE"]["value"], [110, 110, 77, 33], atol=2)
+
     def test_a_step_to_the_edge_of_instability_is_taken_back(self):
         class Edge:  # beside the lower limit the error is a number, but not one step further
             outputs, compared = ["y"], 100
