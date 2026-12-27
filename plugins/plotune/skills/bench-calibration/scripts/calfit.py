@@ -339,7 +339,9 @@ def read_csv(path, channels, job):
         raise JobError(f"{path}: more than one column is called {', '.join(double)}")
     decimal_comma = delimiter != "," and re.search(r"\d,\d", text)
     plain = '"' not in text and not (decimal_comma and "." in text)
-    rows = [row for row in text.split("\n") if row.strip() and not row.startswith("#")]
+    used = lambda row: row.strip() and not row.startswith("#")
+    rows = [row for row in text.split("\n") if used(row)]
+    line = lambda k: [n for n, row in enumerate(text.split("\n"), 2) if used(row)][k - 2]  # of the file, for messages
     first = next(csv.reader(rows[:1], delimiter=delimiter), [])
     first = first[names.index(time)].strip() if len(first) > names.index(time) else ""
     skipped = 0 if re.match(r"[-+]?[\d.]", first) else 1  # a row with units
@@ -350,7 +352,7 @@ def read_csv(path, channels, job):
 
     def fits(k, cells):
         if any(cell.strip() for cell in cells[len(names):]):
-            raise JobError(f"{path}, row {k}: more cells than the header has names; are there decimal commas in a comma-separated file?")
+            raise JobError(f"{path}, row {line(k)}: more cells than the header has names; are there decimal commas in a comma-separated file?")
 
     columns = [names.index(c) for c in [time, *channels]]
     unsure = False
@@ -375,20 +377,20 @@ def read_csv(path, channels, job):
         reader = csv.reader(rows[skipped:], delimiter=delimiter)
         for k, row in enumerate(reader, 2 + skipped):
             if reader.line_num != k - 1 - skipped:
-                raise JobError(f"{path}, row {k}: a quote is not closed, or a cell has a line break in it")
+                raise JobError(f"{path}, row {line(k)}: a quote is not closed, or a cell has a line break in it")
             fits(k, row)
             cells = [row[c].strip() if c < len(row) else "" for c in columns]
             if decimal_comma:
                 commas = next((c for c in cells if "," in c), commas)
                 points = next((c for c in cells if "." in c), points)
                 if commas and points:
-                    raise JobError(f"{path}, row {k}: {commas} has a comma and {points} a point; write all numbers with a decimal point and without thousands separators")
+                    raise JobError(f"{path}, row {line(k)}: {commas} has a comma and {points} a point; write all numbers with a decimal point and without thousands separators")
                 grouped = grouped and all(re.fullmatch(r"[-+]?[1-9]\d{0,2}(\.\d{3})+", c) for c in cells if "." in c)
                 cells = [c.replace(",", ".") for c in cells]
             try:
                 data.append([np.nan if c.lower() in NO_VALUE else float(c) for c in cells])
             except ValueError as exc:
-                raise JobError(f"{path}, row {k}: {exc}") from exc
+                raise JobError(f"{path}, row {line(k)}: {exc}") from exc
         if points and grouped:
             unsure = points
         data = np.array(data, float).reshape(-1, len(columns))
@@ -1572,6 +1574,40 @@ def other_starts(job, batch, best, begin, log):
     return best
 
 
+def rounded(job, batch, values, free):
+    """Values stored as integers: the raw value beside the nearest one, where the error is smaller. A counter that has to
+    reach 15 is found anywhere above 14, and 14.3 would become 14. Also returns {cell: its raw step} and the cells that the
+    model counts in whole steps."""
+    whole = [(n, i) for n, i in free if job.a2l[n].data_type in INT_RANGE]
+    if not whole:
+        return values, {}, set()
+    values = {n: v.copy() for n, v in values.items()}
+
+    def beside(n, i, by):
+        c = job.a2l[n]
+        return float(c.stored(c.conversion.phys(np.rint(c.conversion.raw(values[n][i])) + by), *job.limits[n]))
+
+    for _ in range(5):
+        now = np.array([values[n][i] for n, i in whole])
+        other = np.array([[beside(n, i, by) for n, i in whole] for by in (-1, 1)])
+        tries = np.concatenate([now[None], now + np.diag(other[0] - now), now + np.diag(other[1] - now)])
+        errors = batch.errors(Cal(job.with_values(values), whole, tries))
+        each = errors[1:].reshape(2, -1)
+        best = np.where(each.min(0) < errors[0] * (1 - 1e-3), other[each.argmin(0), np.arange(len(whole))], now)
+        both = np.stack([best, tries[errors.argmin()]])  # all of them, or only the one that helps most
+        after = batch.errors(Cal(job.with_values(values), whole, both))
+        if not after.min() < errors[0] * (1 - 1e-3):
+            break
+        for (n, i), v in zip(whole, both[after.argmin()]):
+            values[n][i] = v
+    now = np.array([values[n][i] for n, i in whole])
+    step = np.array([max(abs(beside(n, i, by) - v) for by in (-1, 1)) for (n, i), v in zip(whole, now)])
+    k, parts = np.arange(len(whole)), np.array([0.25, 0.5, 0.75, 1])
+    effect = batch._effect(job.with_values(values), whole, now, np.tile(k, 8), np.outer(np.concatenate([parts, -parts]), step).ravel()).reshape(2, 4, -1)
+    counted = ((effect.min(1) > 1e-9) & (effect.max(1) < 1.01 * effect.min(1))).any(0)
+    return values, dict(zip(whole, step)), {cell for cell, yes in zip(whole, counted) if yes}
+
+
 def _fit_part(args):
     """Fits on the fit recordings, less the ones of `leave_out`, and predicts those."""
     leave_out, talk = args
@@ -1594,6 +1630,10 @@ def _fit_part(args):
             values[name][index] = v = job.tables[name]["values"][index]
             if not leave_out and not job.a2l[name].widest[0] <= v <= job.a2l[name].widest[1]:
                 raise JobError(f"{name}, cell {list(index)}: too little data to fit it, and its start value {v:g} is outside the A2L limits")
+    values, raw_steps, counted = rounded(job, batch, values, free)
+    if best:
+        best["no_effect"] -= counted
+        best["jumps"] |= counted
     tables = job.with_values(values)
     if leave_out:
         rest = Batch([q for q in _worker["parts"] if q["file"] in leave_out], model, job.j)
@@ -1604,7 +1644,8 @@ def _fit_part(args):
     sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])
     sigma = np.where(best["flat"], upper - lower, sigma)
     return {"values": values, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
-            "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted}
+            "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted,
+            "rounding": {cell: h if cell in counted else h / 2 for cell, h in raw_steps.items()}}
 
 
 # ───────────── scores ─────────────
@@ -1733,6 +1774,7 @@ def command_fit(args):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
                 flags[index] = "unsettled"
+            moves[index] = min(max(moves[index], whole["rounding"].get((name, index), 0)), upper - lower)
             if (name, index) in whole["no_effect"]:
                 flags[index] = "no effect"
             if (name, index) in whole["jumps"]:
@@ -1914,7 +1956,7 @@ def report(job, r, dcm):
     lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
               + ", ".join(f"{s} {a:.4g} to {b:.4g}" for s, (a, b) in r["range"].items()) + ".", ""]
     lines += [f"- {n}" for n in r["notes"]]
-    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger.", ""]
+    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step.", ""]
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
     if singles:
         lines += [row("Characteristic", "Start", "Fitted", "±", "Unit", ""), row(*["---"] * 6)]

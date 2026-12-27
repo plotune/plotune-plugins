@@ -686,6 +686,24 @@ class CalfitTest(unittest.TestCase):
                            [{"name": "C_CURVE", "x": X, "start": [5] * 4}, {"name": "C_LIMIT", "start": 30}], {"z": {"channel": "z", "tolerance": 5}}, ("0 3 READ_ONLY", "-500 500"))
         self.assertEqual(v["C_LIMIT"]["flag"] + v["C_CURVE"]["flag"], ["unsettled"] * 5)
 
+    def test_a_counter_is_not_rounded_to_the_step_before(self):
+        text = A2L.replace("C_LOCKED", "C_LIMIT").replace("0 3 READ_ONLY", "0 200").replace("RL_F 0 CM_ID 0 200", "RL_B 0 CM_ID 0 200")
+        for truth, start in ((15, 10), (20, 12), (15, 8)):
+            (self.dir / "ecu.a2l").write_text(text, encoding="utf-8")
+            for k in range(7):
+                x = np.where(np.repeat(self.random.uniform(0, 1, 100), self.random.integers(3, 40, 100)) > 0.4, 100.0, 0.0)[:1000]
+                count = np.zeros(len(x))
+                for i in range(1, len(x)):
+                    count[i] = count[i - 1] + 1 if x[i] > 50 else 0
+                self.csv(f"r{k}.csv", time=np.arange(float(len(x))), x=x, z=30.0 * (count >= truth) + self.random.normal(0, 0.5, len(x)))
+            job = self.job("import numpy as np\ndef start(u, m, cal):\n    return {'c': 0 * u['x']}\n"
+                           "def step(u, x, cal, dt):\n    return {'c': np.where(u['x'] > 50, x['c'] + 1, 0)}, {'z': 30.0 * (np.where(u['x'] > 50, x['c'], 0) >= cal['C_LIMIT'] - 1)}\n",
+                           step_s=1.0, signals={"x": "x"}, check="r6.csv", compare={"z": {"channel": "z", "tolerance": 3}}, fit=[{"name": "C_LIMIT", "start": start}])
+            self.assertEqual(self.run_tool("fit", job)[0], 0)
+            v = self.result()["values"]["C_LIMIT"]
+            self.assertLess(self.result()["fit"]["z"]["mse"], 1)
+            self.assertEqual((v["flag"], v["plus_minus"]), (["not smooth"], [1]))
+
     def test_a_value_of_zero_is_settled(self):
         def make(k):
             x, n = self.random.uniform(0, 30, 1200), self.random.uniform(0, 10, 1200)
@@ -1083,6 +1101,10 @@ class CalfitTest(unittest.TestCase):
         path = self.dir / "e.a2l"
         path.write_text(A2L.replace("0 3 READ_ONLY", "0 3 EXTENDED_LIMITS -5 30"), encoding="utf-8")
         self.assertIn((-5, 30), [c.widest for c in calfit.read_a2l(path)[0].values()])
+
+    def test_the_row_in_a_message_is_the_line_of_the_file(self):
+        with self.assertRaisesRegex(calfit.JobError, "row 6: .*ERR"):
+            self.recording("time,a,m\n# one\n\n0,1,1\n1,1,1\n2,ERR,1\n", {"a": {"channel": "a"}})
 
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]
