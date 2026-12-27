@@ -34,7 +34,7 @@ Paths are relative to the job file.
 | `compare` | What the model computes, and the channel that measured it. `tolerance` is the error you accept; it also balances outputs with different units. Every output counts the same, however often it was logged. An output that is inside it less than half the time rejects the result. `max_error` is optional: one larger error on a held-out recording rejects the result |
 | `fit` | Names, or objects with tighter `min` and `max`, or with `start` (and `x`, `y`) when there is no DCM (the report then says that beating the start values proves little). A MAP's `start` is a list per x point, or one number. With a DCM, `x` and `y` are needed only for a table that has no axis points in it. Give the axis points the ECU really has: the Calibration panel's import writes the values, not the axes |
 | `time` | The time channel of a CSV, in seconds. Default: the first column |
-| `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half. When every input is held, a hole in the measured output splits the recording too, so set this for an output that is logged rarely |
+| `max_gap_s` | A longer hole splits the recording; the model starts again after it. Default: 3 steps or 5 sample intervals. The report says when more than 2% of a recording could not be used, and why; `check` stops when it is more than half. When every input is held, a hole in the measured output splits the recording too, so set this for an output that is logged rarely, and for recordings with half of their time or more in holes |
 | `out` | Result folder of its own. The script stops when an input file, somebody else's files or the results of another job lie in it. Default: `calibration` |
 
 Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENTICAL, LINEAR or first-order RAT_FUNC conversion. A COMPU_METHOD that is missing from the A2L is refused. Of several MODULEs the first is read. Values are rounded to what the ECU can store before they are scored.
@@ -96,5 +96,6 @@ def step(u, x, cal, dt):
 | Error grows during a recording | A missing slow effect: another heat node, a drift, a wrong start state |
 | Error only in one input range | A curve over that input instead of one value |
 | Many values not settled | Fix the known ones; remove effects the data cannot show |
+| A curve is looked up at an input with a fitted gain or offset | Fix the curve or the gain and offset. Fitted together the search can stop one axis point beside the right place, without a mark |
 | "no finite result with the start values" | The model divides by zero there (a speed of 0, for example: guard it with `np.maximum`), or the start values make it unstable: check units and `step_s` |
 | Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes |

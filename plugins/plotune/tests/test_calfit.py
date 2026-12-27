@@ -678,6 +678,14 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(v["value"][2], 220, delta=6)
         self.assertNotIn("not smooth", v["flag"])
 
+    def test_values_that_trade_off_under_a_limit_are_not_settled(self):
+        def make(k):
+            x, n = self.random.uniform(0, 30, 15000), self.random.uniform(0, 100, 15000)
+            return dict(time=np.arange(15000.0), x=x, n=n, z=np.clip(np.interp(x, X, [0, 10, 25, 40]) + 0.5 * n - 10, 0, 60) + self.random.normal(0, 1, 15000))
+        v = self.limit_job('{"z": np.clip(cal.curve("C_CURVE", u["x"]) + 0.5 * u["n"] - cal["C_LIMIT"], 0, 60)}', make,
+                           [{"name": "C_CURVE", "x": X, "start": [5] * 4}, {"name": "C_LIMIT", "start": 30}], {"z": {"channel": "z", "tolerance": 5}}, ("0 3 READ_ONLY", "-500 500"))
+        self.assertEqual(v["C_LIMIT"]["flag"] + v["C_CURVE"]["flag"], ["unsettled"] * 5)
+
     def test_two_limits_do_not_take_over_from_each_other(self):
         for high in (150, 300):
             def make(k):
@@ -1044,6 +1052,11 @@ class CalfitTest(unittest.TestCase):
         rows = sorted(rows + [(0, "", 1, "")], key=lambda a: a[0])
         parts = self.recording("time,a,gear,m\n" + "\n".join(",".join(map(str, a)) for a in rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
         self.assertEqual([p["t"][0] for p in parts], [0, 160])
+
+    def test_a_state_logged_just_before_the_first_sample_counts(self):
+        rows = [(0, "", 3, "")] + [(k + 0.005, k, "", 1) for k in range(60)] + [(119.99, "", 4, "")] + [(k + 0.005, k, "", 1) for k in range(120, 200)]
+        parts = self.recording("time,a,gear,m\n" + "\n".join(",".join(map(str, a)) for a in rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
+        self.assertEqual([(round(p["t"][0]), p["u"]["gear"][0]) for p in parts], [(0, 3), (120, 4)])
 
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]

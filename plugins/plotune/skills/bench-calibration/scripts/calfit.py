@@ -555,7 +555,7 @@ def load_recording(path, job):
         raise JobError(f"{path}: cannot read ({type(exc).__name__}: {exc})") from exc
     # A hole of the whole recording is where every channel misses two samples or more in a row, for longer than a step;
     # held signals count only if there is nothing else. The wider gap limit of a slow channel in `on_grid` would hide it.
-    noise, holes = clock_noise(grid, step), np.array([[-np.inf, np.inf]])
+    noise, holes, fastest = clock_noise(grid, step), np.array([[-np.inf, np.inf]]), np.inf
     for c in timed:
         t, v = data[c]
         t = np.unique(t[np.isfinite(t) & np.isfinite(v)])
@@ -564,6 +564,7 @@ def load_recording(path, job):
         if len(t) > 1:  # what most samples or half of the time have at most: neither many holes nor a long one count as usual
             gaps = np.sort(np.diff(t))
             usual = float(min(np.percentile(gaps, 95, method="lower"), gaps[np.searchsorted(np.cumsum(gaps), gaps.sum() / 2)]))
+        fastest = min(fastest, usual)
         t = np.concatenate([[-np.inf], t, [np.inf]])
         k = np.flatnonzero(np.diff(t) > (job.get("max_gap_s") or max(2.5 * usual, step)) + noise)
         holes = common(holes, np.stack([t[k], t[k + 1]], 1))
@@ -574,7 +575,9 @@ def load_recording(path, job):
         for k in (k for k, s in signals.items() if s.get("hold")):
             t, v = data[signals[k]["channel"]]
             t = np.append(t[np.isfinite(t) & np.isfinite(v)], np.inf)
-            following = t[np.searchsorted(t, holes[:, 1] - noise).clip(max=len(t) - 1)]  # a sample inside may be from before the pause
+            # A sample inside may be from before the pause, unless it is right at the end. Before the first hole there was nothing.
+            after = np.where(np.isfinite(holes[:, 0]), np.maximum(holes[:, 1] - max(step, fastest), holes[:, 0]), -np.inf) - noise
+            following = t[np.searchsorted(t, after).clip(max=len(t) - 1)]
             values[k][inside_any(np.searchsorted(grid, holes[:, 0] + noise), np.searchsorted(grid, following - noise), len(grid))] = np.nan
     seen = [v for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items() if not signals[k].get("hold")]
     good = (np.any(np.isfinite(seen), axis=0) if seen else present) & np.all([np.isfinite(v) for v in u.values()], axis=0)
@@ -870,6 +873,8 @@ class Batch:
         `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording."""
         h = self._steps(tables, free, p, lower, upper)
         n = len(free)
+        if blocks is not None:
+            h = self._finer(tables, free, p, h)
         cal = Cal(tables, free, np.vstack([p, p + np.diag(h)]))
         H, g, total, held = np.zeros((n, n)), np.zeros(n), 0.0, []
 
@@ -917,6 +922,17 @@ class Batch:
             change = np.maximum(change, np.abs(y[:, 1:] - y[:, :1]).max(2))
             scale = np.maximum(scale, np.abs(y[:, 0]).max(1))
         return (change / np.maximum(scale, 1e-300)[:, None]).max(0)
+
+    def _finer(self, tables, free, p, h):
+        """Steps up to 1000 times smaller, where the effect stays in proportion. A sample so near a limit that a step
+        crosses it would tell two values apart that the data cannot."""
+        fixed = np.array([cell in self.jumpy for cell in free], bool)
+        k, parts = np.arange(len(p)), np.array([1, 0.1, 0.01, 0.001])
+        effect = self._effect(tables, free, p, np.tile(k, 4), (h * parts[:, None]).ravel()).reshape(4, -1)
+        with np.errstate(all="ignore"):
+            fine = (effect >= 1e-9) & (np.abs(effect / (effect[0] * parts[:, None]) - 1) < 0.01) & ~fixed
+        fine[0] = True
+        return h * np.where(fine, parts[:, None], 1).min(0)
 
     def _steps(self, tables, free, p, lower, upper):
         """The finite-difference steps. One that changes no output visibly is widened for this one point: beside a pressure
@@ -1385,19 +1401,22 @@ def reach(job, batch, values, kept):
         if not cells or name not in seen:
             continue
         now, (lower, upper) = np.array([out[name][c] for c in cells]), job.limits[name]
+        looked_up = np.array([seen[name][0][np.ravel_multi_index(c, out[name].shape)] >= MIN_CELL_SAMPLES for c in cells])
+        if not looked_up.any():
+            continue
         far = 20 * max(np.abs(now).max(), 1e-3)
         shifts = np.linspace(max(lower - now.max(), -far), min(upper - now.min(), far), 17)
         tries = np.concatenate([now[None], np.clip(np.concatenate([now * 2.0 ** (np.arange(-12, 13)[:, None] / 4), now + shifts[:, None]]), lower, upper)])
-        looked_up = np.array([seen[name][0][np.ravel_multi_index(c, out[name].shape)] >= MIN_CELL_SAMPLES for c in cells])
+        single = out[name].ndim == 1  # of a map only whole ends: each cell would take minutes
         groups = {}
         for at in np.array(cells).T:
             for k in np.unique(at[looked_up]):
-                for group in (at >= k, at <= k, *(looked_up & (np.arange(len(cells)) == c) for c in np.flatnonzero(at == k))):
+                for group in (at >= k, at <= k, *([at == k] if single else [])):
                     if not group[looked_up].all():
                         groups[group.tobytes()] = group
-        wide = tries[1:]
+        wide = tries[1:][[*range(4, 25, 2), *range(25, 42, 2)] if single else [6, 8, 9, 10, 11, 13, 15, 17]]
         for group in groups.values():
-            tries = np.concatenate([tries, np.where(group, wide[[*range(4, 25, 2), *range(25, 42, 2)]], now)])
+            tries = np.concatenate([tries, np.where(group, wide, now)])
         k = batch.clearly_better(Cal(job.with_values(out), [(name, c) for c in cells], tries), True)
         if k is not None:
             for c, v in zip(cells, tries[k]):
@@ -1799,6 +1818,10 @@ def percent(share):
     return "<0.1%" if 0 < share < 0.001 else f"{100 * share:.1f}%"
 
 
+def duration(seconds):
+    return f"{seconds:.0f} s" if seconds < 600 else f"{seconds / 60:.0f} min" if seconds < 7200 else f"{seconds / 3600:.1f} h"
+
+
 def verdict(job, r):
     compare = job.j["compare"]
     if r["failed"]:
@@ -1819,7 +1842,7 @@ def report(job, r, dcm):
     row = lambda *cells: "| " + " | ".join(str(c) for c in cells) + " |"
     lines = ["# Calibration report", "",
              "**{}**:{}".format(*verdict(job, r).split(":", 1)), "",
-             f"Fitted to {len(r['fit_recordings'])} recordings ({r['seconds'] / 3600:.1f} h). Checked on {len(r['check_recordings'])} others. Values: `{dcm}`.", "",
+             f"Fitted to {len(r['fit_recordings'])} recordings ({duration(r['seconds'])}). Checked on {len(r['check_recordings'])} others. Values: `{dcm}`.", "",
              "## Errors", "", row("Output", "Values", "Recordings", "Mean squared error", "RMSE", "Mean error", "Worst", "Inside tolerance"), row(*["---"] * 8)]
     for o, s in compare.items():
         for values, which, key in (("start", "held out", "check_today"), ("**fitted**", "**held out**", "check"), ("fitted", "cross-validated", "cross"), ("fitted", "used in the fit", "fit")):
@@ -1832,7 +1855,7 @@ def report(job, r, dcm):
               "", "## Held-out recordings", "", row("Recording", "Length", *[f"{o} RMSE / worst (at)" for o in compare], "Outside the fitted range"), row(*["---"] * (len(compare) + 3))]
     for p in r["recordings"]:
         cells = ["not measured" if p["scores"][o] is None else "no number" if p["scores"][o]["no_number"] else f"{np.sqrt(p['scores'][o]['mse']):.3g} / {p['scores'][o]['worst']:.3g} ({p['scores'][o]['worst_at_s']:.10g} s)" for o in compare]
-        lines.append(row(p["name"], f"{p['seconds'] / 60:.0f} min", *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
+        lines.append(row(p["name"], duration(p['seconds']), *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
     words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: other recordings give a clearly different value, or the data only says at least or at most this", "at limit": "at its limit: the model may be missing something",
@@ -1867,7 +1890,7 @@ def report(job, r, dcm):
         x = [f"{a:g}" for a in table["x"]] or list(range(value.shape[0]))
         if value.ndim == 1:
             lines += [row("", *x), row(*["---"] * (len(x) + 1)), row("start", *[f"{a:.5g}" for a in v["start"]]),
-                      row("fitted", *[f"{a:.5g}{mark[f]}" for a, f in zip(value, flag)]), row("±", *[f"{a:.2g}" for a in v["plus_minus"]])]
+                      row("fitted", *[f"{a:.5g}{mark[f]}" for a, f in zip(value, flag)]), row("±", *["" if f == "kept" else f"{a:.2g}" for a, f in zip(v["plus_minus"], flag)])]
         else:
             lines += [row("y \\ x", *x), row(*["---"] * (len(x) + 1))]
             pm = np.asarray(v["plus_minus"])
