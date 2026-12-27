@@ -1739,8 +1739,10 @@ def other_values(batch, table, cells, least, most):
     if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near:  # switched off with 0 or a very high value: no share of it leads anywhere
         ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
                  if least <= v <= most]
-    elif least < 0 < most:  # perhaps its sign is wrong
-        ways += [(f"{v:g}", np.full(len(cells), v)) for v in -np.sign(now.sum()) * near * np.array([0.01, 0.03, 0.1, 0.2, 0.4, 0.7]) if least <= v <= most]
+    else:  # a limit in Nm says nothing about how high it is beside an output in W
+        ways += [(f"{factor:g} of its value", factor * now) for factor in (0.15, 0.08, 0.04, 0.02)]
+        if least < 0 < most:  # perhaps its sign is wrong
+            ways += [(f"{v:g}", np.full(len(cells), v)) for v in -np.sign(now.sum()) * near * np.array([0.01, 0.03, 0.1, 0.2, 0.4, 0.7]) if least <= v <= most]
     out = []
     for words, values in ways:
         new = table.copy()

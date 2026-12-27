@@ -1316,6 +1316,15 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 40, delta=0.2)
         self.assertAlmostEqual(v["C_R"]["value"][0], 0.137, delta=0.0011)
 
+    def test_a_limit_is_found_whatever_the_unit_of_the_output(self):
+        for scale in (0.001, 1):
+            def make(k):
+                x, n = (np.interp(np.arange(1500), np.arange(0, 1540, 30), self.random.uniform(low, high, 52)) for low, high in ((0, 30), (300, 420)))
+                return dict(time=np.arange(1500.0), x=x, n=n, z=scale * n * (np.minimum(np.interp(x, X, [0, 50, 100, 140]), 110) + self.random.normal(0, 1, 1500)))
+            v = self.limit_job('{"z": %g * u["n"] * np.minimum(cal.curve("C_CURVE", u["x"]), cal["C_LIMIT"])}' % scale, make,
+                               [{"name": "C_CURVE", "x": X, "start": [3, 38, 73, 101]}, {"name": "C_LIMIT", "start": 1000}], {"z": {"channel": "z", "tolerance": 1500 * scale}}, a2l=("0 3 READ_ONLY", "0 1000"))
+            self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 110, delta=1, msg=v)
+
     def test_two_far_limits_in_one_block_are_found(self):
         for seed in range(4):
             self.random = np.random.default_rng(seed)
