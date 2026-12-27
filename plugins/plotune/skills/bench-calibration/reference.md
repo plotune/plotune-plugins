@@ -99,6 +99,6 @@ def step(u, x, cal, dt):
 | Error only in one input range | A curve over that input instead of one value |
 | Many values not settled | Fix the known ones; remove effects the data cannot show |
 | A curve is looked up at an input with a fitted gain or offset | Fix the curve or the gain and offset. Fitted together the search can stop one axis point beside the right place, without a mark |
-| Several values that shape one curve (a tyre formula, `B`, `C` and `E`) | Another combination can fit just as well, without a mark: the output is right, the values are no physical constants. Compare fits from other start values, or fix the known ones |
+| Several values that shape one curve (a tyre formula, `B`, `C` and `E`) | Another combination can fit just as well, without a mark: the output is right, the values are no physical constants. Compare fits from other start values, or fix the known ones. The same holds for break points, such as a dead band, that start far from the right place |
 | "no finite result with the start values" | The model divides by zero there (a speed of 0, for example: guard it with `np.maximum`), or the start values make it unstable: check units and `step_s` |
 | Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes. Take limits that the recordings never reach out of `fit`: the search tries many start values for them |

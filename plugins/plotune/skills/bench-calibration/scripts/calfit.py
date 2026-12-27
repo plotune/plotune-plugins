@@ -161,7 +161,7 @@ class Characteristic:
             self.axis_points = [int(number(t[3])) for k, t, _ in children if k == "AXIS_DESCR" and len(t) > 3]  # at most
         except (ValueError, OverflowError):
             self.axis_points = []
-        self.data_type = layouts.get(tokens[4])
+        self.data_type = layouts.get(tokens[4], tokens[4])  # some files put the data type where the layout belongs
         self.count, self.matrix = None, False  # of a VAL_BLK
         for keyword, most in (("MATRIX_DIM", 3), ("NUMBER", 1)):
             sizes = [int(t) for t in takewhile(str.isdigit, after(tokens[9:], keyword, most) or [])]
@@ -182,7 +182,7 @@ class Characteristic:
         if self.conversion.c is None:
             return f"conversion {self.conversion.kind} is not supported"
         if self.data_type not in INT_RANGE and self.data_type not in FLOATS:
-            return f"data type {self.data_type} is not supported"
+            return f"data type or record layout {self.data_type} is not supported"
         _, _, e, f = self.conversion.c
         if e and self.lower < -f / e < self.upper:
             return f"its conversion divides by zero at {-f / e:g}, inside the A2L limits"
@@ -1557,10 +1557,18 @@ def other_starts(job, batch, best, begin, log):
     if groups and log:
         log(f"  trying other start values for {', '.join(groups)}, which {'have' if len(groups) > 1 else 'has'} no effect; this can take most of the time")
     for name, cells in groups.items():
-        for factor in (0.8, 0.6, 0.4, 1.25, 1.6, 2.5):
+        least, most = job.limits[name]
+        now = np.array([begin[name][index] for index in cells])
+        ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
+        far = max(abs(least), abs(most))
+        near = min(far, 2 * float(np.nanmax(np.abs(batch.m))))  # the limits can be absurdly wide
+        if np.abs(now).max() < 0.01 * far:  # a floor that is switched off with 0: no share of it leads anywhere
+            ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
+                     if least <= v <= most]
+        for words, values in ways:
             trial = {n: v.copy() for n, v in begin.items()}
-            for index in cells:
-                trial[name][index] = np.clip(factor * trial[name][index], *job.limits[name])
+            for index, v in zip(cells, np.clip(values, least, most)):
+                trial[name][index] = v
             if np.array_equal(trial[name], begin[name]):
                 continue
             batch.jumpy = frozenset()
@@ -1582,7 +1590,7 @@ def other_starts(job, batch, best, begin, log):
                 if not clear(batch.errors(Cal(job.with_values(short)), True), best["errors"]):
                     continue
                 if log:
-                    log(f"  {name} starts at {factor:g} of its value: that fits better")
+                    log(f"  {name} starts at {words}: that fits better")
                 found = max((f for f in (solve(job, batch, trial, log), solve(job, batch, short, log)) if f), key=lambda f: -f["errors"].sum(), default=None)
             except JobError:  # no number with these start values
                 continue
@@ -2026,7 +2034,7 @@ def report(job, r, dcm):
         lines += [row("Characteristic", "Start", "Fitted", "±", "Unit", ""), row(*["---"] * 6)]
         for n in singles:
             v = r["values"][n]
-            lines.append(row(f"`{n}`", f"{v['start'][0]:.6g}", f"{v['value'][0]:.6g}", f"{v['plus_minus'][0]:.2g}", job.a2l[n].unit, v["flag"][0]))
+            lines.append(row(f"`{n}`", *(f"{np.ravel(v[key])[0]:{form}}" for key, form in (("start", ".6g"), ("value", ".6g"), ("plus_minus", ".2g"))), job.a2l[n].unit, np.ravel(v["flag"])[0]))
     mark = {"": "", "kept": " k", "unsettled": " ?", "at limit": " !", "not smooth": " ~", "no effect": " 0", "not cross-checked": " *"}
     for n, v in r["values"].items():
         value, flag, table = np.asarray(v["value"]), np.asarray(v["flag"], object), job.tables[n]

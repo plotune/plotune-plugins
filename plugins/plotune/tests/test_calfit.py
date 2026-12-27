@@ -741,6 +741,29 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(v["C_LIMIT"]["flag"], [""])
         self.assertLess(v["C_LIMIT"]["plus_minus"][0], 0.05)
 
+    def test_a_floor_that_is_switched_off_is_found(self):
+        for start in (0, 0.5):
+            def make(k):
+                x = self.random.uniform(0, 30, 1000)
+                return dict(time=np.arange(1000.0), x=x, n=x, z=np.maximum(12 * x + 5, 35) + self.random.normal(0, 0.5, 1000))
+            v = self.limit_job('{"z": np.maximum(12 * cal["C_C"] * u["x"] + 5, cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 1.2}, {"name": "C_LIMIT", "start": start}],
+                               {"z": {"channel": "z", "tolerance": 2}}, ("0 3 READ_ONLY", "0 5000"))
+            self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 35, delta=0.5)
+            self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
+        def make(k):
+            x, n = self.random.uniform(0, 30, 2000), self.random.uniform(0, 10, 2000)
+            return dict(time=np.arange(2000.0), x=x, n=n, z=np.maximum(12 * n + 5, np.interp(x, X, [30, 35, 45, 40])) + self.random.normal(0, 0.5, 2000))
+        v = self.limit_job('{"z": np.maximum(12 * cal["C_C"] * u["n"] + 5, cal.curve("C_CURVE", u["x"]))}', make, [{"name": "C_C", "start": 1.2}, {"name": "C_CURVE", "x": X, "start": [0] * 4}],
+                           {"z": {"channel": "z", "tolerance": 2}})
+        np.testing.assert_allclose(v["C_CURVE"]["value"], [30, 35, 45, 40], atol=0.6)
+
+    def test_a_map_of_one_point_can_be_checked(self):
+        make = lambda k: dict(time=np.arange(500.0), x=np.arange(500.0), n=np.arange(500.0), z=7 + self.random.normal(0, 0.1, 500))
+        self.limit_job('{"z": cal.map("C_MAP", u["x"], u["n"])}', make, [{"name": "C_MAP", "x": [0], "y": [0], "start": [[5]]}], {"z": {"channel": "z", "tolerance": 1}})
+        self.run_tool("fit", self.dir / "job.json")
+        code, out = self.run_tool("check", self.dir / "job.json")
+        self.assertEqual(code, 0, out)
+
     def test_a_narrow_valley_is_followed_to_its_end(self):
         def make(k):
             x, n = self.random.uniform(1, 30, 3000), self.random.uniform(0, 1, 3000)
@@ -1157,6 +1180,11 @@ class CalfitTest(unittest.TestCase):
         path.write_text("time,gear,a,m\n" + "\n".join(f"{k / 10},1,1,1" for k in range(6000) if not 3000 < k < 3600), encoding="utf-8")
         note = calfit.load_recording(path, {"step_s": 0.1, "signals": {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}}, "compare": {"m": {"channel": "m"}}})[2]
         self.assertNotIn("was held", note)
+
+    def test_a_data_type_in_place_of_the_layout(self):
+        path = self.dir / "e.a2l"
+        path.write_text(A2L.replace("RL_B 0 CM_LIN", "UBYTE 0 CM_LIN"), encoding="utf-8")
+        self.assertIsNone(calfit.read_a2l(path)[0]["C_BYTE"].why_not())
 
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]
