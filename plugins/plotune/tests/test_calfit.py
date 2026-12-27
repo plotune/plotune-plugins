@@ -1315,6 +1315,25 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 40, delta=0.2)
         self.assertAlmostEqual(v["C_R"]["value"][0], 0.137, delta=0.0011)
 
+    def test_an_output_that_ends_early_does_not_spoil_the_recording(self):
+        t = np.arange(600.0)
+        self.csv("e.csv", time=t, a=np.sin(t), m=np.cos(t), k=np.where(t < 250, t, np.nan))
+        job = {"step_s": 1.0, "signals": {"a": {"channel": "a"}}, "compare": {n: {"channel": n, "tolerance": 1} for n in ("m", "k")}}
+        parts, kept, note = calfit.load_recording(self.dir / "e.csv", job)
+        self.assertEqual((len(parts), kept), (1, 1))
+        self.assertIn("k was measured for only 42% of 600 s", note)
+        self.assertNotIn("could be used", note)
+        self.assertEqual(int(np.isfinite(parts[0]["m"]["k"]).sum()), 250)
+
+    def test_a_full_scale_integer_above_a_rounded_limit(self):
+        text = A2L.replace("COEFFS_LINEAR 0.5 -40", "COEFFS_LINEAR 0.390625 0").replace("CM_LIN 0.2 60.3", "CM_LIN 0 99.6")
+        self.map_job()
+        (self.dir / "ecu.a2l").write_text(text, encoding="utf-8")
+        job = json.loads((self.dir / "job.json").read_text())
+        job["fit"] = [{"name": "C_BYTE", "start": 99.609375}]
+        (self.dir / "job.json").write_text(json.dumps(job))
+        self.assertEqual(calfit.Job(str(self.dir / "job.json")).tables["C_BYTE"]["values"].tolist(), [99.6])
+
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
         with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):

@@ -468,7 +468,10 @@ def read_mf4(path, channels, job):
                 elif not numeric:  # a state: its number
                     named = np.array([bool(x) for x in v])
                     v = raw.samples if c in held or named.all() else np.where(named, np.nan, raw.samples)
-            out[c] = (np.asarray(s.timestamps, float), np.asarray(v, float))
+            try:
+                out[c] = (np.asarray(s.timestamps, float), np.asarray(v, float))
+            except ValueError:
+                raise JobError(f"{path}: {c} is a channel of texts, not of numbers") from None
     return out
 
 
@@ -626,7 +629,8 @@ def load_recording(path, job):
         gone, rare = max((float(np.mean(np.isnan(v))), signals[k]["channel"]) for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items())
         raise JobError(f"{path}: no stretch of 10 steps where all signals are present; {rare} is missing most, in {100 * gone:.0f}% of the time. "
                        "If it is logged only once or on change, give it \"hold\": true; a larger max_gap_s bridges pauses between samples")
-    kept = sum(int(np.all([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
+    kept = sum(int(np.any([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
+    measured = {k: sum(int(np.isfinite(p["m"][k]).sum()) for p in parts) / len(grid) for k in m}
     for p in parts:
         at = np.searchsorted(grid, p["t"][0])
         p["start"] = {k: v[0] for k, v in p["m"].items()}
@@ -634,6 +638,9 @@ def load_recording(path, job):
     notes = [f"{name}: {remark}"] if remark else []
     if 5 * step < apart < np.inf:
         notes.append(f"{name}: the samples are {apart:g} s apart, but step_s is {step:g}; is the time in seconds?")
+    for k, s in job["compare"].items():  # the others are used all the same
+        if measured[k] < kept - 0.02:
+            notes.append(f"{name}: {s['channel']} was measured for only {100 * measured[k]:.0f}% of {len(grid) * step:.0f} s")
     pauses = np.clip(holes, grid[0], grid[-1])[np.isfinite(holes).all(1)]
     stops = pauses[:, 0]
     paused = np.cumsum(np.stack([np.zeros(len(pauses)), pauses[:, 1] - pauses[:, 0]], 1).ravel()) if len(pauses) else np.zeros(1)
@@ -1291,6 +1298,10 @@ class Job:
         offset = 0.0 if c.conversion.c is None or c.conversion.c[2] else abs(float(c.conversion.phys(0.0)))  # 0 degC is stored as 273.15
         for limit in (c.lower, c.upper):
             table["values"] = np.where(np.abs(table["values"] - limit) <= close * (abs(limit) + offset), limit, table["values"])
+            if c.data_type in INT_RANGE:  # 99.6 in the A2L for 99.609375, the highest raw value
+                raw = c.conversion.raw(limit)
+                past = table["values"] - limit if limit == c.upper else limit - table["values"]
+                table["values"] = np.where((past > 0) & (np.abs(c.conversion.raw(table["values"]) - raw) < 0.5), limit, table["values"])
         lower, upper = max(c.lower, item.get("min", -np.inf)), min(c.upper, item.get("max", np.inf))
         if not lower < upper:
             raise JobError(f"{name}: min and max leave no room inside the A2L limits {c.lower:g} to {c.upper:g}")
@@ -1326,7 +1337,8 @@ class Job:
             raise JobError("needs at least two recordings to fit and one to check; a recording is never split between them")
         names = [Path(f).name for f in self.fit_files + self.check_files]
         if len(set(names)) != len(names):
-            raise JobError("two recordings have the same file name")
+            twice = next(n for n in names if names.count(n) > 1)
+            raise JobError("two recordings have the same file name, rename one: " + ", ".join(f for f in self.fit_files + self.check_files if Path(f).name == twice))
         inputs = [self.path, self.model_path, self.dir / self.j["a2l"], *([self.dir / self.j["start"]] if self.j.get("start") else []),
                   *self.fit_files, *self.check_files]
         for f in inputs:
@@ -2111,7 +2123,7 @@ def report(job, r, dcm):
     weak = []
     words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value (near 0, of a tenth of the table's mean) or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
-             "not smooth": "not smooth: the model switches or rounds here, so the search may have stopped at a wrong value and ± is too small",
+             "not smooth": "not smooth: the model switches or rounds with this value, here or somewhere on the way of the search, so it may have stopped at a wrong value and ± may be too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
     for name, c in flag_counts(r).items():
         size = np.asarray(r["values"][name]["flag"], object).size
