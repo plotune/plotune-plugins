@@ -674,31 +674,36 @@ class Cal:
 
     def __init__(self, tables, free=(), matrix=None, count=None, owner=None):
         rows = 1 if matrix is None else len(matrix)
-        moved = {name for name, _ in free}  # only these are copied per candidate: a DCM can hold a million other values
-        self.v = {n: np.repeat(v[None], rows, 0) if n in moved else np.broadcast_to(v, (rows, *v.shape))
-                  for n, t in tables.items() for v in [np.asarray(t["values"], float)]}
+        self.rows = np.arange(rows)[:, None]
+        self.tables, self.v, self.axes = tables, {}, {}  # filled when the model asks: a DCM can hold thousands of other tables
+        self.points = {}  # tables with the same axis points share one lookup per step
+        for name in {name for name, _ in free}:  # only these are copied per candidate
+            self.v[name] = np.repeat(np.asarray(tables[name]["values"], float)[None], rows, 0)
         for k, (name, index) in enumerate(free):
             self.v[name][(slice(None), *index)] = matrix[:, k]
         for v in self.v.values():
             v.flags.writeable = False
-        shared = {}  # tables with the same axis points share one lookup per step
-        axis = lambda points: shared.setdefault(tuple(points), np.asarray(points, float))
-        self.axes = {n: (axis(t["x"]), axis(t["y"])) for n, t in tables.items()}
-        self.broken = {n: t["broken"] for n, t in tables.items() if "broken" in t}
         self.recent = []
         self.measured = None  # without memory, a sample counts only where an output was measured
         self.columns = 1  # how many recordings or samples the current call covers
-        self.rows = np.arange(rows)[:, None]
         self.count, self.owner = count, owner
 
     def _table(self, name, dimensions):
-        if name not in self.v:
+        if name in self.axes:
+            v = self.v[name]
+            if v.ndim - 1 != dimensions:
+                raise JobError(f"{name} has {v.ndim - 1} axes, the model reads it with {dimensions}")
+            return v
+        table = self.tables.get(name)
+        if table is None:
             raise JobError(f"the model reads {name}, which has no numbers in the start DCM or the job; if the DCM gives it as text, write its number into the model")
-        if name in self.broken:
-            raise JobError(f"the model reads {name}, but {self.broken[name]}")
-        if self.v[name].ndim - 1 != dimensions:
-            raise JobError(f"{name} has {self.v[name].ndim - 1} axes, the model reads it with {dimensions}")
-        return self.v[name]
+        if "broken" in table:
+            raise JobError(f"the model reads {name}, but {table['broken']}")
+        if name not in self.v:
+            v = np.asarray(table["values"], float)
+            self.v[name] = np.broadcast_to(v, (len(self.rows), *v.shape))
+        self.axes[name] = tuple(self.points.setdefault(tuple(table[a]), np.asarray(table[a], float)) for a in ("x", "y"))
+        return self._table(name, dimensions)
 
     def __getitem__(self, name):
         v = self._table(name, 1)
@@ -1294,7 +1299,7 @@ class Job:
         if c.kind == "VAL_BLK" and c.count and table["values"].size != c.count:
             raise JobError(f"{name}: {table['values'].size} values, the A2L says {c.count}")
         # An ECU stores a limit of 0.3 as 0.30000001, and the panel exports it like that and then refuses it.
-        close = 2 * float(np.finfo(FLOATS[c.data_type]).eps) if c.data_type in FLOATS else 1e-9
+        close = 2 * float(np.finfo(FLOATS[c.data_type]).eps) if c.data_type in FLOATS else 0.0
         offset = 0.0 if c.conversion.c is None or c.conversion.c[2] else abs(float(c.conversion.phys(0.0)))  # 0 degC is stored as 273.15
         for limit in (c.lower, c.upper):
             table["values"] = np.where(np.abs(table["values"] - limit) <= close * (abs(limit) + offset), limit, table["values"])
@@ -1385,7 +1390,7 @@ class Job:
 
     def with_values(self, values):
         """The start tables with the fitted ones replaced."""
-        return {n: {**t, "values": np.asarray(values.get(n, t["values"]), float)} for n, t in self.tables.items()}
+        return {**self.tables, **{n: {**self.tables[n], "values": np.asarray(v, float)} for n, v in values.items()}}
 
     def start_vector(self, free):
         limits = [self.limits[n] for n, _ in free]

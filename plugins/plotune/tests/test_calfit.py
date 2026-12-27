@@ -1334,6 +1334,22 @@ class CalfitTest(unittest.TestCase):
         (self.dir / "job.json").write_text(json.dumps(job))
         self.assertEqual(calfit.Job(str(self.dir / "job.json")).tables["C_BYTE"]["values"].tolist(), [99.6])
 
+    def test_a_kept_integer_beside_its_limit_stays_as_it_was(self):
+        for limit, start in ((2147483648, 2147483647), (2147483647, 2147483646)):
+            text = A2L.replace("RL_B FNC_VALUES 1 UBYTE", "RL_B FNC_VALUES 1 SLONG").replace("C_BYTE \"\" VALUE 0x10 RL_B 0 CM_LIN 0.2 60.3", f"C_BYTE \"\" VALUE 0x10 RL_B 0 CM_ID -2147483648 {limit}")
+            self.map_job()
+            (self.dir / "ecu.a2l").write_text(text, encoding="utf-8")
+            job = json.loads((self.dir / "job.json").read_text())
+            job["fit"] = [{"name": "C_BYTE", "start": start}]
+            (self.dir / "job.json").write_text(json.dumps(job))
+            self.assertEqual(calfit.Job(str(self.dir / "job.json")).tables["C_BYTE"]["values"].tolist(), [start])
+
+    def test_tables_the_model_does_not_read_cost_nothing(self):
+        tables = {f"T{k}": {"x": [], "y": [], "values": np.array([1.0])} for k in range(100000)}
+        cal = calfit.Cal(tables, [("T3", (0,))], np.array([[1.0], [2.0]]))
+        self.assertEqual(cal["T3"].tolist(), [[1], [2]])
+        self.assertEqual((cal["T4"].tolist(), len(cal.v)), ([[1], [1]], 2))
+
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
         with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):
