@@ -1196,7 +1196,7 @@ class CalfitTest(unittest.TestCase):
 
     def test_a_state_has_no_weak_range_between_its_values(self):
         part = {"name": "a", "u": {"gear": np.repeat([1.0, 3.0], [500, 4]), "x": np.append(np.linspace(0, 1, 503), 9)}, "m": {"z": np.zeros(504)}}
-        rows = calfit.weak_ranges([part], {"a": {"z": np.append(np.zeros(503), 90.0)}}, {"signals": {"gear": 0, "x": 0}, "compare": {"z": {"tolerance": 1}}})
+        rows =calfit.weak_ranges([{**part, "covered": np.isfinite(part["m"]["z"])}], {"a": {"z": np.append(np.zeros(503), 90.0)}}, {"signals": {"gear": 0, "x": 0}, "compare": {"z": {"tolerance": 1}}})
         self.assertEqual([(r["signal"], r["from"], r["to"], bool(r["rmse"])) for r in rows][:1], [("gear", 3, 3, True)])
         self.assertEqual(sum(r["signal"] == "x" for r in rows), 4)
 
@@ -1386,6 +1386,36 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": np.maximum(cal.curve("C_CURVE", u["x"]), cal["C_LIMIT"])}', make, [{"name": "C_CURVE", "x": [0, 20, 40, 60], "start": 50}, {"name": "C_LIMIT", "start": -20}],
                            {"z": {"channel": "z", "tolerance": 4}}, ("0 3 READ_ONLY", "-200 400"))
         self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 25, delta=0.2)
+
+    def test_a_limit_curve_that_starts_level_with_another_limit(self):
+        def make(k):
+            x, n = self.random.uniform(0, 300, 500), self.random.uniform(0, 100, 500)
+            z = np.minimum(np.minimum(0.95 * x, np.interp(n, [0, 50, 100], [280, 230, 150])), 300)
+            return dict(time=np.arange(500.0), x=x, n=n, z=z + self.random.normal(0, 1.5, 500))
+        v = self.limit_job('{"z": np.minimum(np.minimum(cal["C_LIMIT"] * u["x"], cal.curve("C_CURVE", u["n"])), 300)}', make,
+                           [{"name": "C_LIMIT", "start": 1}, {"name": "C_CURVE", "x": [0, 50, 100], "start": 300}], {"z": {"channel": "z", "tolerance": 15}})
+        self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 0.95, delta=0.01)
+        np.testing.assert_allclose(v["C_CURVE"]["value"], [280, 230, 150], atol=3)
+
+    def test_a_range_without_a_measured_output_is_not_covered(self):
+        for k in range(6):
+            x = np.linspace(0, 300, 600)
+            self.csv(f"r{k}.csv", time=np.arange(600.0), x=x, z=np.where((x > 150) & (k < 5), np.nan, 2 * x + self.random.normal(0, 1, 600)))
+        (self.dir / "ecu.a2l").write_text(A2L, encoding="utf-8")
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r5.csv", compare={"z": {"channel": "z", "tolerance": 5}}, fit=[{"name": "C_C", "start": 5}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        self.assertEqual(self.run_tool("check", job)[0], 0)
+        self.assertLess(self.result()["range"]["x"][1], 152)
+        self.assertRegex((self.dir / "calibration" / "report.md").read_text(encoding="utf-8"), r"\| x (49|50)(\.\d+)?%")
+
+    def test_an_integer_rounded_onto_its_limit_is_not_at_the_limit(self):
+        def make(k):
+            x = self.random.uniform(0, 10, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=3 * x + 0.2 + self.random.normal(0, 0.1, 400))
+        v = self.limit_job('{"z": cal["C_C"] * u["x"] + cal["C_LIMIT"]}', make, [{"name": "C_C", "start": 5}, {"name": "C_LIMIT", "start": 5}], {"z": {"channel": "z", "tolerance": 1}},
+                           ("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"))
+        self.assertEqual(v["C_LIMIT"]["value"], [0])
+        self.assertNotEqual(v["C_LIMIT"]["flag"], ["at limit"])
 
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")

@@ -443,7 +443,7 @@ def read_mf4(path, channels, job):
         from asammdf import MDF
     except ImportError as exc:
         raise JobError("MF4 recordings need: pip install asammdf") from exc
-    out = {}
+    out, remarks = {}, []
     held = {s["channel"] for s in [*job["signals"].values(), *job["compare"].values()] if s.get("hold")}
     with MDF(str(path)) as f:
         for c in channels:
@@ -469,11 +469,19 @@ def read_mf4(path, channels, job):
                     v = np.where(np.isnan(v), raw.samples, v) if c in held else v
                 elif not numeric:  # a state: its number
                     named = np.array([bool(x) for x in v])
+                    words = sorted({x.decode("utf-8", "replace") if isinstance(x, bytes) else str(x) for x in v[named]})
+                    if c not in held and words and (not named.all() or len(words) == 1):
+                        said = f"{c} shows " + ", ".join(repr(w) for w in words[:3]) + (", …" if len(words) > 3 else "")
+                        remarks.append(f"{said} in place of numbers; that is taken as " + ('the number behind it; if it means a missing value, leave the recording out' if named.all() else 'no value; if it is a state, give it "hold": true'))
                     v = raw.samples if c in held or named.all() else np.where(named, np.nan, raw.samples)
+            if getattr(f.groups[places[0][0]].channels[places[0][1]], "flags", 0) & 1 and f.version >= "4":
+                v = np.full(len(v), np.nan)  # the file says that all its samples are invalid
             try:
                 out[c] = (np.asarray(s.timestamps, float), np.asarray(v, float))
             except ValueError:
                 raise JobError(f"{path}: {c} is a channel of texts, not of numbers") from None
+    if remarks:
+        out[None] = "; ".join(remarks)
     return out
 
 
@@ -636,6 +644,7 @@ def load_recording(path, job):
     for p in parts:
         at = np.searchsorted(grid, p["t"][0])
         p["start"] = {k: v[0] for k, v in p["m"].items()}
+        p["covered"] = np.any([np.isfinite(v) for v in p["m"].values()], axis=0)  # an input says nothing where no output was measured
         p["m"] = {k: np.where(sampled[k][at:at + len(v)], v, np.nan) for k, v in p["m"].items()}
     notes = [f"{name}: {remark}"] if remark else []
     if 5 * step < apart < np.inf:
@@ -1622,7 +1631,7 @@ def other_starts(job, batch, best, begin, log):
         name = item["name"]
         if job.a2l[name].kind in ("CURVE", "MAP") and name in seen:
             for k, index in enumerate(np.ndindex(begin[name].shape)):
-                if (name, index) not in best["moving"] and seen[name][0][k] >= MIN_CELL_SAMPLES:
+                if ((name, index) not in best["moving"] or (name, index) in best["no_effect"]) and seen[name][0][k] >= MIN_CELL_SAMPLES:
                     groups.setdefault(name, []).append(index)
     if groups and log:
         log(f"  trying other start values for {', '.join(groups)}, which {'have' if len(groups) > 1 else 'has'} no effect; this can take most of the time")
@@ -1636,10 +1645,11 @@ def other_starts(job, batch, best, begin, log):
         ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
         far = max(abs(least), abs(most))
         near = min(far, 2 * float(np.nanmax(np.abs(batch.m))))  # the limits can be absurdly wide
-        if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near or least < 0 < most:
-            # Switched off with 0 or a very high value, or perhaps with the wrong sign: no share of it leads anywhere.
+        if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near:  # switched off with 0 or a very high value: no share of it leads anywhere
             ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
                      if least <= v <= most]
+        elif least < 0 < most:  # perhaps its sign is wrong
+            ways += [(f"{v:g}", np.full(len(cells), v)) for v in -np.sign(now.sum()) * near * np.array([0.01, 0.03, 0.1, 0.2, 0.4, 0.7]) if least <= v <= most]
         for words, values in ways:
             trial = {n: v.copy() for n, v in begin.items()}
             for index, v in zip(cells, np.clip(values, least, most)):
@@ -1826,7 +1836,7 @@ def _fit_part(args):
     sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])
     sigma = np.where(best["flat"], upper - lower, np.maximum(sigma, best["beside"]))
     twice = dict(zip(moving, 2 * sigma))
-    return {"values": values, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
+    return {"values": values, "exact": exact, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
             "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
             "shift": {(n, i): abs(values[n][i] - exact[n][i]) if (n, i) not in raw_steps or abs(values[n][i] - exact[n][i]) > raw_steps[n, i] else 0 for n, i in free},
             "rounding": {(n, i): step if (n, i) in counted else max(0.5 * step, abs(values[n][i] - exact[n][i]) + twice.get((n, i), 0)) for (n, i), step in raw_steps.items()}}
@@ -1863,11 +1873,16 @@ def overall(scores, compare):
     return float(np.mean([scores[o]["mse"] / compare[o]["tolerance"] ** 2 for o in compare]))
 
 
+def covered(parts, signal):
+    """The values of an input while an output was measured."""
+    return np.concatenate([p["u"][signal][p["covered"]] for p in parts])
+
+
 def weak_ranges(parts, predicted, job):
     """Input ranges where the cross-validated error is above the tolerance, or where there is little data."""
     out = []
     for signal in job["signals"]:
-        u = np.concatenate([p["u"][signal] for p in parts])
+        u = covered(parts, signal)
         low, high = u.min(), u.max()
         if not low < high:
             continue
@@ -1883,7 +1898,7 @@ def weak_ranges(parts, predicted, job):
             row = {"signal": signal, "from": float(low[b]), "to": float(high[b]), "share": share, "rmse": {}}
             if share > 0:
                 for o, s in job["compare"].items():
-                    e = np.concatenate([predicted[p["name"]][o] - p["m"][o] for p in parts])[k == b]
+                    e = np.concatenate([(predicted[p["name"]][o] - p["m"][o])[p["covered"]] for p in parts])[k == b]
                     e = e[np.isfinite(e)]
                     rmse = float(np.sqrt(np.mean(e ** 2))) if len(e) else 0.0
                     if rmse > s["tolerance"]:
@@ -1934,8 +1949,8 @@ def command_fit(args):
               "seconds": float(sum(len(p["t"]) for p in all_parts) * job.j["step_s"]),
               "today": score(all_parts, today, compare), "fit": score(all_parts, whole["predicted"], compare),
               "states": {s: seen.tolist() for s, how in job.j["signals"].items() if how.get("hold")
-                         for seen in [np.unique(np.concatenate([p["u"][s] for p in all_parts]))] if len(seen) <= 20 and np.all(seen == np.rint(seen))},
-              "range": {s: [float(min(p["u"][s].min() for p in all_parts)), float(max(p["u"][s].max() for p in all_parts))]
+                         for seen in [np.unique(covered(all_parts, s))] if len(seen) <= 20 and np.all(seen == np.rint(seen))},
+              "range": {s: [float(covered(all_parts, s).min()), float(covered(all_parts, s).max())]
                         for s in job.j["signals"]}, "values": {}}
     if parts:
         crossed = {k: v for part in parts for k, v in part["predicted"].items()}
@@ -1968,7 +1983,9 @@ def command_fit(args):
                 flags[index] = "no effect"
             if (name, index) in whole["jumps"]:
                 flags[index] = "not smooth"
-            if (name, index) not in whole["idle"] and any(abs(v[index] - end) <= 1e-9 * abs(end) for end in ends):
+            # An integer may only have been rounded there.
+            reached = whole["exact"][name][index] if (name, index) in whole["rounding"] else v[index]
+            if (name, index) not in whole["idle"] and any(abs(reached - end) <= 1e-9 * abs(end) for end in ([lower, upper] if (name, index) in whole["rounding"] else ends)):
                 flags[index] = "at limit"
         result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
     job.out.mkdir(parents=True, exist_ok=True)
@@ -2039,11 +2056,11 @@ def command_check(args):
     result["looks"] = max(len(looks[job.hash[f]]) for f in job.check_files)
     result["recordings"] = []
     for p in parts:
-        outside = {s: float(np.mean((p["u"][s] < lo - 1e-6 * abs(lo)) | (p["u"][s] > hi + 1e-6 * abs(hi)))) for s, (lo, hi) in result["range"].items()}
+        outside = {s: float(np.mean((u < lo - 1e-6 * abs(lo)) | (u > hi + 1e-6 * abs(hi)))) for s, (lo, hi) in result["range"].items() for u in [covered([p], s)]}
         result["recordings"].append({"name": p["name"], "seconds": float(len(p["t"]) * job.j["step_s"]), "scores": score([p], now, compare, True),
                                      "outside": {s: v for s, v in outside.items() if v > 0}})
     result["new_states"] = {s: new.tolist() for s, seen in result["states"].items()
-                            for new in [np.setdiff1d(np.concatenate([p["u"][s] for p in parts]), seen)] if len(new)}
+                            for new in [np.setdiff1d(covered(parts, s), seen)] if len(new)}
     failed = []
     if overall(result["check"], compare) >= overall(result["check_today"], compare):
         failed.append("the fitted values are not better than the start values on the held-out recordings")
@@ -2131,7 +2148,7 @@ def report(job, r, dcm):
         lines.append(row(p["name"], duration(p['seconds']), *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
-    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value (near 0, of a tenth of the table's mean) or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
+    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value (for a cell of a curve or map near 0, of a tenth of the table's mean) or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
              "not smooth": "not smooth: the model switches or rounds with this value, here or somewhere on the way of the search, so it may have stopped at a wrong value and ± may be too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
