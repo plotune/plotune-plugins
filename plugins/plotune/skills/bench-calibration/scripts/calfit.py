@@ -495,7 +495,7 @@ def on_grid(t, v, grid, step, hold, max_gap):
     j = np.minimum(i + 1, len(t) - 1)
     if hold:
         return np.where(grid < t[0] - step / 2, np.nan, v[i])
-    out = np.interp(grid, t, v)
+    out, dust = np.interp(grid, t, v), 1e-12 * np.abs(v).max()
     across = t[j] - t[i] > limit
     if spacing < 0.75 * step:  # faster than the model's step: the mean over the step around each grid time
         # The window is symmetric, also at the ends. Otherwise this channel would be early or late against a slower one.
@@ -511,6 +511,9 @@ def on_grid(t, v, grid, step, hold, max_gap):
         half = np.clip(np.minimum(grid - begin[k], end[k] - grid), 0, step / 2)
         wide = half > 1e-6 * step
         out[wide] = (integral(grid[wide] + half[wide]) - integral(grid[wide] - half[wide])) / (2 * half[wide])
+        dust += 16 * np.finfo(float).eps * np.abs(area).max() / step
+    for sample in (v[i], v[j]):  # a logged 90 stays 90, or `T > 90` in a model is a matter of chance
+        out = np.where(np.abs(out - sample) <= dust, sample, out)
     near = np.minimum(np.abs(grid - t[i]), np.abs(grid - t[j]))
     out[across] = np.where(near > step / 2, np.nan, np.where(grid - t[i] < t[j] - grid, v[i], v[j]))[across]
     out[(grid < t[0] - step / 2) | (grid > t[-1] + step / 2)] = np.nan
@@ -1144,6 +1147,8 @@ class Job:
                     wrong.append(f"{what}.{k} needs an object with a channel")
                 elif isinstance(s, dict):
                     wrong += [f"{what}.{k}: {n} has to be a number" for n in ("tolerance", "max_error") if n in s and not number(s[n])]
+        wrong += [f"{what}.{k}: hold has to be true or false" for what in ("signals", "compare") if isinstance(j[what], dict)
+                  for k, s in j[what].items() if isinstance(s, dict) and not isinstance(s.get("hold", False), bool)]
         wrong += [f"{k} has to be a text" for k in ("a2l", "model", "start", "out", "time") if j.get(k) is not None and not isinstance(j[k], str)]
         wrong += [f"{k} has to be a pattern or a list of patterns" for k in ("recordings", "check")
                   if j.get(k) and not (isinstance(j[k], str) or isinstance(j[k], list) and all(isinstance(v, str) for v in j[k]))]
@@ -1202,6 +1207,9 @@ class Job:
         why = c.why_not()
         if why:
             raise JobError(f"{name}: {why}")
+        if c.data_type in FLOATS:  # 3.4028235E+38 in an A2L is more than a float can hold
+            ends = np.sort(c.conversion.phys(np.array([-1.0, 1.0]) * float(np.finfo(FLOATS[c.data_type]).max))) if not c.conversion.c[2] else (-np.inf, np.inf)
+            c.lower, c.upper = max(c.lower, float(ends[0])), min(c.upper, float(ends[1]))
         if "start" in item:
             x, y = (item.get(axis, self.tables.get(name, {}).get(axis, [])) for axis in ("x", "y"))
             try:
@@ -1625,41 +1633,17 @@ def rounded_together(job, batch, values, free):
         p[k] += change
         if rest.any():
             p[rest] = np.clip(p[rest] - np.linalg.lstsq(H[np.ix_(rest, rest)], H[rest, k] * change, rcond=1e-12)[0], lower[rest], upper[rest])
-    if rest.any():
-        cells = [cell for cell, yes in zip(free, rest) if yes]
-        now = {n: v.copy() for n, v in values.items()}
-        for (n, i), v in zip(free, p):
-            now[n][i] = v
-        p[rest] = fit(batch, job.with_values(now), cells, p[rest], lower[rest], upper[rest], most=20)[0]
     now = {n: v.copy() for n, v in values.items()}
     for k, (n, i) in enumerate(free):
         now[n][i] = store(k, p[k])
     return now
 
 
-def rounded(job, batch, exact, values, free):
-    """Values stored as integers: the raw value beside the nearest one, where the error is smaller. A counter that has to
-    reach 15 is found anywhere above 14, and 14.3 would become 14. Also returns {cell: its raw step} and the cells that the
-    model counts in whole steps."""
-    whole = [(n, i) for n, i in free if job.a2l[n].data_type in INT_RANGE]
-    if not whole:
-        return values, {}, set()
-    values = {n: v.copy() for n, v in values.items()}
-    try:
-        together = rounded_together(job, batch, exact, free)
-        error = lambda v: float(batch.errors(Cal(job.with_values(v)))[0])
-        if error(together) < error(values):
-            values = together
-    except (JobError, np.linalg.LinAlgError):
-        pass
-
-    def beside(n, i, by):
-        c = job.a2l[n]
-        return float(c.stored(c.conversion.phys(np.rint(c.conversion.raw(values[n][i])) + by), *job.limits[n]))
-
+def nearby(job, batch, values, whole, beside):
+    """The values with the integers moved by a raw step where the error is smaller."""
     for _ in range(5):
         now = np.array([values[n][i] for n, i in whole])
-        other = np.array([[beside(n, i, by) for n, i in whole] for by in (-1, 1)])
+        other = np.array([[beside(values, n, i, by) for n, i in whole] for by in (-1, 1)])
         tries = np.concatenate([now[None], now + np.diag(other[0] - now), now + np.diag(other[1] - now)])
         errors = batch.errors(Cal(job.with_values(values), whole, tries))
         each = errors[1:].reshape(2, -1)
@@ -1670,8 +1654,52 @@ def rounded(job, batch, exact, values, free):
             break
         for (n, i), v in zip(whole, both[after.argmin()]):
             values[n][i] = v
+    return values
+
+
+def rounded(job, batch, exact, values, free):
+    """Values stored as integers: the raw value beside the nearest one, where the error is smaller. A counter that has to
+    reach 15 is found anywhere above 14, and 14.3 would become 14. Also returns {cell: its raw step} and the cells that the
+    model counts in whole steps."""
+    whole = [(n, i) for n, i in free if job.a2l[n].data_type in INT_RANGE]
+    if not whole:
+        return values, {}, set()
+    others = [cell for cell in free if cell not in whole]
+    error = lambda v: float(batch.errors(Cal(job.with_values(v)))[0])
+
+    def beside(values, n, i, by):
+        c = job.a2l[n]
+        return float(c.stored(c.conversion.phys(np.rint(c.conversion.raw(values[n][i])) + by), *job.limits[n]))
+
+    def refitted(values):
+        """The values that are not integers, fitted again beside the rounded ones."""
+        if not others:
+            return values
+        p, lower, upper = np.array([values[n][i] for n, i in others]), *job.start_vector(others)[1:]
+        try:
+            p, _ = fit(batch, job.with_values(values), others, p, lower, upper, most=20)
+        except JobError:
+            return values
+        new = {n: v.copy() for n, v in values.items()}
+        for (n, i), v, low, high in zip(others, p, lower, upper):
+            new[n][i] = float(job.a2l[n].stored(v, low, high))
+        return new if error(new) < error(values) else values
+
+    found = []
+    for begin in (lambda: values, lambda: rounded_together(job, batch, exact, free)):
+        try:
+            values = {n: v.copy() for n, v in begin().items()}
+        except (JobError, np.linalg.LinAlgError):
+            continue
+        for _ in range(3):
+            before = [values[n][i] for n, i in whole]
+            values = refitted(nearby(job, batch, values, whole, beside))
+            if before == [values[n][i] for n, i in whole]:
+                break
+        found.append((error(values), values))
+    values = min(found, key=lambda f: f[0])[1]
     now = np.array([values[n][i] for n, i in whole])
-    step = np.array([max(abs(beside(n, i, by) - v) for by in (-1, 1)) for (n, i), v in zip(whole, now)])
+    step = np.array([max(abs(beside(values, n, i, by) - v) for by in (-1, 1)) for (n, i), v in zip(whole, now)])
     k, parts = np.arange(len(whole)), np.array([0.25, 0.5, 0.75, 1])
     effect = batch._effect(job.with_values(values), whole, now, np.tile(k, 8), np.outer(np.concatenate([parts, -parts]), step).ravel()).reshape(2, 4, -1)
     counted = ((effect.min(1) > 1e-9) & (effect.max(1) < 1.01 * effect.min(1))).any(0)

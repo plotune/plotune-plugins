@@ -775,6 +775,22 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": np.minimum(cal["C_C"] * u["n"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 1.2}, {"name": "C_LIMIT", "start": 80}], {"z": {"channel": "z", "tolerance": 2}})
         self.assertGreater(v["C_LIMIT"]["plus_minus"][0], 0.02)
 
+    def test_the_others_are_fitted_again_after_a_counter_moved(self):
+        for truth in (3, 6):
+            (self.dir / "ecu.a2l").write_text(A2L.replace("C_LOCKED", "C_LIMIT").replace("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"), encoding="utf-8")
+            for k in range(7):
+                x = np.where(np.repeat(self.random.uniform(0, 1, 400), self.random.integers(3, 30, 400)) > 0.4, 100.0, 0.0)[:2000]
+                count = np.zeros(len(x))
+                for i in range(1, len(x)):
+                    count[i] = count[i - 1] + 1 if x[i] > 50 else 0
+                self.csv(f"r{k}.csv", time=np.arange(float(len(x))), x=x, z=np.where(count >= truth, 9, 2) + self.random.normal(0, 0.1, len(x)))
+            job = self.job("import numpy as np\ndef start(u, m, cal):\n    return {'c': 0 * u['x']}\n"
+                           "def step(u, x, cal, dt):\n    return {'c': np.where(u['x'] > 50, x['c'] + 1, 0)}, {'z': np.where(np.where(u['x'] > 50, x['c'], 0) >= cal['C_LIMIT'], cal['C_C'], 2)}\n",
+                           step_s=1.0, signals={"x": "x"}, check="r6.csv", compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_LIMIT", "start": 10}, {"name": "C_C", "start": 5}])
+            self.assertEqual(self.run_tool("fit", job)[0], 0)
+            self.assertAlmostEqual(self.result()["values"]["C_C"]["value"][0], 9, delta=0.03)
+            self.assertNotIn("Rounding", " ".join(self.result()["notes"]))
+
     def test_a_map_of_one_point_can_be_checked(self):
         make = lambda k: dict(time=np.arange(500.0), x=np.arange(500.0), n=np.arange(500.0), z=7 + self.random.normal(0, 0.1, 500))
         self.limit_job('{"z": cal.map("C_MAP", u["x"], u["n"])}', make, [{"name": "C_MAP", "x": [0], "y": [0], "start": [[5]]}], {"z": {"channel": "z", "tolerance": 1}})
@@ -1203,6 +1219,27 @@ class CalfitTest(unittest.TestCase):
         path = self.dir / "e.a2l"
         path.write_text(A2L.replace("RL_B 0 CM_LIN", "UBYTE 0 CM_LIN"), encoding="utf-8")
         self.assertIsNone(calfit.read_a2l(path)[0]["C_BYTE"].why_not())
+
+    def test_a_constant_stretch_keeps_its_exact_value(self):
+        for every in (0.1, 0.01):
+            time = np.round(np.arange(0, 600, every), 2) + 0.3
+            value = np.where(time % 60 < 30, 90.0, 20.0)
+            grid = time[0] + 0.1 * np.arange(5999)
+            out = calfit.on_grid(time, value, grid, 0.1, False, None)
+            self.assertLess(np.mean(~np.isin(out, [90, 20])), 0.01)
+            self.assertFalse(np.any(out > 90))
+
+    def test_hold_is_true_or_false(self):
+        self.map_job()
+        job = self.job("", step_s=1.0, signals={"x": {"channel": "x", "hold": "false"}}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 10}}, fit=["C_C"])
+        self.assertIn("hold has to be true or false", self.run_tool("fit", job)[1])
+
+    def test_the_largest_float_stays_a_float(self):
+        biggest = float(np.finfo(np.float32).max)
+        make = lambda k: dict(time=np.arange(500.0), x=np.arange(500.0) + k, n=np.arange(500.0), z=7 + self.random.normal(0, 0.1, 500))
+        v = self.limit_job('{"z": np.minimum(cal["C_C"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 5}, {"name": "C_LIMIT", "start": biggest}], {"z": {"channel": "z", "tolerance": 1}},
+                           ("0 3 READ_ONLY", "-3.4028235E+38 3.4028235E+38"))
+        self.assertLessEqual(v["C_LIMIT"]["value"][0], biggest)
 
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]
