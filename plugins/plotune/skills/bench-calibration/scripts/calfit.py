@@ -30,9 +30,11 @@ import numpy as np  # noqa: E402
 
 MIN_CELL_SAMPLES = 20    # a table cell that saw less than this keeps its start value
 MIN_CELL_RECORDINGS = 2  # ... and so does one that only one recording reached
-UNSETTLED = 0.25         # a value that moves more than this share of itself between fits is flagged
+SURE = 0.25              # a value known less well than to this share of itself is one for the engineer to check
+UNSURE = "!"             # how the report marks it
 MAX_ITERATIONS = 400
 FOLDS = 3
+WITHOUT_MEMORY = False   # models with `predict`: the code can run them, but this release does not offer them; the tests do
 
 
 class JobError(Exception):
@@ -646,6 +648,8 @@ def load_recording(path, job):
         p["start"] = {k: v[0] for k, v in p["m"].items()}
         p["covered"] = np.any([np.isfinite(v) for v in p["m"].values()], axis=0)  # an input says nothing where no output was measured
         p["m"] = {k: np.where(sampled[k][at:at + len(v)], v, np.nan) for k, v in p["m"].items()}
+        for v in p["m"].values():
+            v[0] = np.nan  # the model starts from it, so agreeing with it is no merit
     notes = [f"{name}: {remark}"] if remark else []
     if 5 * step < apart < np.inf:
         notes.append(f"{name}: the samples are {apart:g} s apart, but step_s is {step:g}; is the time in seconds?")
@@ -779,7 +783,7 @@ def load_model(path):
     sys.path.append(str(Path(path).resolve().parent))  # for helper files beside the model
     spec.loader.exec_module(module)
     if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
-        raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
+        raise JobError(f"{path}: needs start(u, measured, cal) and step(u, state, cal, dt)")
     return module
 
 
@@ -1455,8 +1459,7 @@ class Job:
 
 
 def settle(batch, tables, free, p, lower, upper, helpers):
-    """Moves the helper cells back towards their start values as far as the data does not care, and gives the weight of
-    that pull. A cell and its neighbour that are only ever seen together would otherwise share the value arbitrarily."""
+    """Moves the helper cells back towards their start values as far as the data does not care. A cell and its neighbour that are only ever seen together would otherwise share the value arbitrarily."""
     old = np.array([tables[n]["values"][i] for n, i in free], float)
     size = np.maximum(np.maximum(np.abs(old), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free]), 1e-3 * np.minimum(upper - lower, 1.0))
     pull = np.where([cell in helpers for cell in free], 1e-6 * batch.compared / size ** 2, 0.0)
@@ -1467,54 +1470,27 @@ def settle(batch, tables, free, p, lower, upper, helpers):
         tries = np.clip(p + np.array([1, 0.5, 0.1])[:, None] * change, lower, upper)
         good = batch.errors(Cal(tables, free, tries)) <= batch.errors(Cal(tables, free, p[None])) * (1 + 1e-3)
         p = tries[good.argmax()] if good.any() else p
-    return p, pull
+    return p
 
 
-def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
-    """How well the data pins each value. Samples a second apart say almost the same thing, so counting samples would
-    make every value look certain. The larger of two estimates: every recording, or every quarter of one, as one observation."""
+def uncertainty(batch, tables, free, p, lower, upper):
+    """One standard deviation of every value: what its limits and the recordings together leave open.
+
+    Before the data a value can be anywhere between its limits. It stays that open where no output shows it, and where the
+    data shows it only together with another one. Samples a second apart say almost the same thing, so the noise is
+    counted per recording and per quarter of one, whichever leaves more open."""
     recordings = batch.owner[1]
     quarters = np.zeros((4 * recordings, len(free)))
     H, _, noise = batch.normal(tables, free, p, lower, upper, quarters)
-    no_slope = np.diag(H) == 0
-    # The pull only settles how a helper cell and the cells beside it share what they are seen together with: one up, the
-    # others down. The start value of one such cell must not seem to pin a whole table, or a table and an offset.
-    pull = np.broadcast_to(pull, len(free))
-    for h in np.flatnonzero((pull > 0) & ~no_slope):
-        near = [k for k, (name, index) in enumerate(free) if k != h and name == free[h][0] and not no_slope[k] and np.abs(np.subtract(index, free[h][1])).max(initial=0) <= 1]
-        if near:
-            root = np.sqrt(np.diag(H)[near])
-            follow = -np.linalg.lstsq(H[np.ix_(near, near)] / np.outer(root, root), H[near, h] / root, rcond=1e-9)[0] / root  # when the helper cell goes up by 1
-            if follow.sum() < 0 and H[h, h] + H[h, near] @ follow < 1e-4 * H[h, h]:
-                H = H + np.diag(np.where(np.arange(len(free)) == h, pull, 0))
-    scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
-    size, direction = np.linalg.eigh(H / np.outer(scale, scale))
-    sure = size > 1e-9 * size.max()
-    inverse = direction[:, sure] / size[sure] @ direction[:, sure].T
-    spread = lambda blocks: np.sqrt((((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)) / scale
-    sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
-    # Where a single stretch pins a value there is nothing to compare it with: then at least the noise of its samples.
-    sigma = np.maximum(sigma, np.sqrt(np.maximum(np.diag(inverse @ (noise / np.outer(scale, scale)) @ inverse), 0)) / scale)
-    # A direction the data does not see at all, such as two values that only act as a sum, leaves its values free.
-    # Judged in the values themselves too: a cell with little data moves with the rest, but is small in the scaled direction.
-    free_to_move = (direction[:, ~sure] ** 2).sum(1) > 1e-3
-    seen = ~no_slope & (np.abs(p) > 1e-6 * np.minimum(upper - lower, 1.0))
-    if seen.any() and not sure.all():
-        moves = np.where(np.abs(direction) > 1e-8, np.abs(direction), 0)[seen][:, ~sure] / (scale * np.abs(p))[seen, None]
-        free_to_move[seen] |= (moves > 0.05 * np.maximum(moves.max(0), 1e-300)).any(1)
-        # Beside a correction near 0, which moves by many times itself, that is little: how far until the first one is at a limit?
-        way = np.where((np.abs(direction[:, ~sure]) > 1e-3) & ~no_slope[:, None], np.abs(direction[:, ~sure]), 0) / scale[:, None]
-        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            far = way * ((upper - lower)[:, None] / way).min(0)
-        free_to_move[seen] |= (far > 0.05 * np.abs(p)[:, None])[seen].any(1)
-    room = upper - lower
-    if (~sure).sum() == 1:  # along the only such direction, one tight limit holds all the values that move with it
-        way = np.where(free_to_move, direction[:, ~sure][:, 0] / scale, 0)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ends = np.sort(np.stack([(lower - p) / way, (upper - p) / way])[:, way != 0], 0)
-        if ends.size:
-            room = np.minimum(room, np.abs(way) * (ends[1].min() - ends[0].max()) + sigma)
-    return np.where(free_to_move, room, sigma), no_slope
+    largest = {n: max(np.abs(tables[n]["values"]).max(), *(abs(v) for v, (other, _) in zip(p, free) if other == n)) for n, _ in free}
+    open_ = np.minimum(upper - lower, [100 * max(largest[n], 1.0) for n, _ in free])  # limits can be absurdly wide
+    error = float(batch.errors(Cal(tables, free, p[None]))[0]) / batch.compared
+    before = max(error, 1e-9) / open_ ** 2 + 1e-10 * np.diag(H)  # the second part is what the finite differences cannot tell
+    scale = np.sqrt(np.diag(H) + before)
+    inverse = np.linalg.inv((H + np.diag(before)) / np.outer(scale, scale))
+    spread = lambda blocks: (((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)
+    data = np.max([spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)), np.diag(inverse @ (noise / np.outer(scale, scale)) @ inverse)], 0)
+    return np.sqrt(np.maximum(data, 0) + ((inverse * (before * open_ / scale)) ** 2).sum(1)) / scale
 
 
 def coverage(batch, tables):
@@ -1613,7 +1589,7 @@ def solve(job, batch, begin, log):
         _, lower, upper = job.start_vector(moving)
         start = np.clip([begin[n][i] for n, i in moving], lower, upper)
         p, ended, idle, jumpy = search(batch, job.tables, moving, start, lower, upper, log)
-        p, pull = settle(batch, job.tables, moving, p, lower, upper, set(helpers))
+        p = settle(batch, job.tables, moving, p, lower, upper, set(helpers))
         values = {i["name"]: job.tables[i["name"]]["values"].copy() for i in job.items}
         for (name, index), v in zip(moving, p):
             values[name][index] = v
@@ -1634,18 +1610,17 @@ def solve(job, batch, begin, log):
             break
         free = free + gained
         helpers = [cell for cell in more if cell not in free]
-    p, flat, beside = bounds(batch, job.tables, moving, p, lower, upper, np.clip(old(moving), lower, upper))
+    p, flat = bounds(batch, job.tables, moving, p, lower, upper, np.clip(old(moving), lower, upper))
     for (name, index), v in zip(moving, p):
         values[name][index] = v
     mark = lambda mask: {cell for cell, yes in zip(moving, mask) if yes}
-    return {"free": free, "moving": moving, "p": p, "pull": pull, "lower": lower, "upper": upper, "values": values, "flat": flat, "beside": beside, "no_effect": mark(idle),
+    return {"free": free, "moving": moving, "p": p, "lower": lower, "upper": upper, "values": values, "flat": flat, "no_effect": mark(idle),
             "jumps": mark(jumpy & ~flat), "ended": ended, "unstable": bool(gained or lost), "errors": batch.errors(Cal(job.with_values(values)), True)}
 
 
 def bounds(batch, tables, free, p, lower, upper, old):
     """The values that the data only bounds, such as a table cell behind a limit: a quarter more or less changes nothing.
-    One of those goes back to its start value where the data allows that. Also returns the masks of them, and how uncertain a
-    value next to a limit is at least: the data may allow everything up to there."""
+    One of those goes back to its start value where the data allows that. Also returns the mask of them."""
     size = quarter = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
     # Every output by itself: the errors of a poor one must not hide what a good one says.
     noise = batch.errors(Cal(tables, free, p[None]), True) / batch.counts[:, None]
@@ -1667,7 +1642,6 @@ def bounds(batch, tables, free, p, lower, upper, old):
         ends[np.arange(len(k)), k] = np.where(side == 0, upper[k], lower[k])
         rise = batch.errors(Cal(tables, free, ends), True) - errors[:, :1]
         flat[k[(rise <= slack * batch.lasting(Cal(tables, free, p[None]))[:, None]).all(0)]] = True
-    beside = np.where(same & ~whole, moved / 2, 0).max(0)
     p, now = p.copy(), errors[:, :1]
     for k in np.flatnonzero(flat & (p != old)):
         q = p.copy()
@@ -1675,7 +1649,7 @@ def bounds(batch, tables, free, p, lower, upper, old):
         error = batch.errors(Cal(tables, free, q[None]), True)
         if (error <= np.minimum(now, errors[:, :1] * (1 + 1e-3)) + slack).all():
             p, now = q, error
-    return p, flat, beside
+    return p, flat
 
 
 def other_starts(job, batch, best, begin, log):
@@ -1882,15 +1856,36 @@ def rounded(job, batch, exact, free, helpers):
     return values, dict(zip(whole, step)), {cell for cell, yes in zip(whole, counted) if yes}
 
 
+def moved_starts(job, seed):
+    """Other start values, for the fits that check the first one: every table or value as a whole a quarter lower or higher."""
+    chance, out = random.Random(seed), {}
+    for item in job.items:
+        name = item["name"]
+        lower, upper = job.limits[name]
+        v = job.tables[name]["values"]
+        out[name] = np.clip(v * chance.choice([0.75, 1.3]), np.minimum(lower, v), np.maximum(upper, v))
+    return out
+
+
 def _fit_part(args):
-    """Fits on the fit recordings, less the ones of `leave_out`, and predicts those."""
-    leave_out, talk = args
+    """Fits on the fit recordings, less the ones of `leave_out`, and predicts those.
+
+    The fits that leave something out also begin elsewhere: what the recordings pin comes out the same all the same."""
+    leave_out, seed = args
     job, model = _worker["job"], _worker["model"]
     use = [p for p in _worker["parts"] if p["file"] not in leave_out]
     batch = Batch(use, model, job.j)
-    log = (lambda s: print(s, flush=True)) if talk else None
+    log = None if leave_out else lambda s: print(s, flush=True)
     begin = {i["name"]: job.tables[i["name"]]["values"] for i in job.items}
-    best = solve(job, batch, begin, log)
+    best = None
+    if leave_out:
+        moved = moved_starts(job, seed)
+        try:
+            best = solve(job, batch, moved, log)
+            begin = moved if best else begin
+        except JobError:  # no number there
+            pass
+    best = best or solve(job, batch, begin, log)
     if best:
         best = other_starts(job, batch, best, begin, log)
     free = best["free"] if best else []
@@ -1916,13 +1911,14 @@ def _fit_part(args):
     predicted = batch.predict(Cal(tables))
     moving, lower, upper = best["moving"], best["lower"], best["upper"]
     batch.jumpy = frozenset(best["jumps"])
-    sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])
-    sigma = np.where(best["flat"], upper - lower, np.maximum(sigma, best["beside"]))
-    twice = dict(zip(moving, 2 * sigma))
-    return {"values": values, "exact": exact, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
-            "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
-            "shift": {(n, i): abs(values[n][i] - exact[n][i]) if (n, i) not in raw_steps or abs(values[n][i] - exact[n][i]) > raw_steps[n, i] else 0 for n, i in free},
-            "rounding": {(n, i): step if (n, i) in counted else max(0.5 * step, abs(values[n][i] - exact[n][i]) + twice.get((n, i), 0)) for (n, i), step in raw_steps.items()}}
+    sigma = dict(zip(moving, uncertainty(batch, job.tables, moving, best["p"], lower, upper)))
+    unknown = best["no_effect"] | best["jumps"] | {cell for cell, yes in zip(moving, best["flat"]) if yes}
+    for name, index in free:  # at its limit it may belong beyond; an integer may only have been rounded there
+        v = exact[name][index]
+        if any(abs(v - end) <= 1e-9 * abs(end) for end in (*job.limits[name], *job.a2l[name].stored(job.limits[name], *job.limits[name]))):
+            unknown.add((name, index))
+    return {"values": values, "unstable": best["unstable"], "kept": kept, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
+            "plus_minus": {(n, i): np.inf if (n, i) in unknown else max(2 * sigma[n, i] + abs(values[n][i] - exact[n][i]), 0.5 * raw_steps.get((n, i), 0)) for n, i in free}}
 
 
 # ───────────── scores ─────────────
@@ -1941,7 +1937,7 @@ def score(parts, predicted, compare, one_part=False):
             if one_part:
                 out[o] = None
                 continue
-            raise JobError(f"no measured {o} in {', '.join(p['name'] for p in parts)}")
+            raise JobError(f"no measured {o} after the first sample, where the model starts, in {', '.join(p['name'] for p in parts)}")
         ok, lost = np.isfinite(e), np.isfinite(measured) & ~np.isfinite(e)
         k = int(np.argmax(lost)) if lost.any() else int(np.argmax(np.where(ok, np.abs(e), -1)))
         good = e[ok] if ok.any() else np.array([np.inf])
@@ -2005,9 +2001,11 @@ def command_fit(args):
     job.notes += [f"{Path(f).name} was held out and scored before, and is now used for the fit" for f in job.fit_files if job.hash[f] in looks]
     job.clear()
     digest = job.digest()
-    tasks = [(set(), True)] + [(g, False) for g in groups]
+    tasks = [(set(), 0)] + [(g, k + 1) for k, g in enumerate(groups)]
     with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(job,)) as pool:
         _load_worker(job)
+        if hasattr(_worker["model"], "predict") and not WITHOUT_MEMORY:
+            raise JobError(f"{job.model_path}: a function without memory, such as a torque map, is not supported in this release; the model needs start(u, measured, cal) and step(u, state, cal, dt)")
         for note in _worker["notes"]:
             print(f"note: {note}", flush=True)
         whole, *parts = list(pool.map(_fit_part, tasks))
@@ -2039,59 +2037,50 @@ def command_fit(args):
         crossed = {k: v for part in parts for k, v in part["predicted"].items()}
         result["cross"] = score(all_parts, crossed, compare)
         result["weak_ranges"] = weak_ranges(all_parts, crossed, job.j)
-    sigma = whole["sigma"]
     for item in job.items:
         name = item["name"]
         v, before = whole["values"][name], job.tables[name]["values"]
         lower, upper = job.limits[name]
         kept = {tuple(c) for c in whole["kept"].get(name, [])}
-        moves = np.zeros(v.shape)
-        flags = np.full(v.shape, "", dtype=object)
+        moves, states = np.full(v.shape, upper - lower, float), np.full(v.shape, "", dtype=object)
         # Beside its neighbours a cell of a curve near 0 is nothing special; the values of a block are independent.
-        size = max(float(np.mean(np.abs(v))) if job.a2l[name].kind in ("CURVE", "MAP") else 0.0, 1e-300)
-        ends = job.a2l[name].stored([lower, upper], lower, upper)
+        size = 0.1 * float(np.mean(np.abs(v))) if job.a2l[name].kind in ("CURVE", "MAP") else 0.0
         for index in np.ndindex(v.shape):
             if index in kept:
-                flags[index] = "kept"
+                states[index] = "start value"
                 continue
-            crossed_in = [p for p in parts if (name, index) in p["free"]]
-            spread = [abs(p["values"][name][index] - v[index]) for p in crossed_in]
-            moves[index] = min(max([2 * sigma[(name, index)] + whole["shift"][name, index], *spread]), upper - lower)
-            if len(crossed_in) < len(parts):
-                flags[index] = "not cross-checked"
-            if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
-                flags[index] = "unsettled"
-            moves[index] = min(max(moves[index], whole["rounding"].get((name, index), 0)), upper - lower)
-            if (name, index) in whole["no_effect"]:
-                flags[index] = "no effect"
-            if (name, index) in whole["jumps"]:
-                flags[index] = "not smooth"
-            # An integer may only have been rounded there.
-            reached = whole["exact"][name][index] if (name, index) in whole["rounding"] else v[index]
-            if (name, index) not in whole["idle"] and any(abs(reached - end) <= 1e-9 * abs(end) for end in ([lower, upper] if (name, index) in whole["rounding"] else ends)):
-                flags[index] = "at limit"
-        result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": flags.tolist()}
+            if all((name, index) in p["free"] for p in parts):  # or else nothing confirms it
+                moves[index] = min(max([whole["plus_minus"][name, index], *(abs(p["values"][name][index] - v[index]) for p in parts)]), upper - lower)
+            if moves[index] > min(SURE * max(abs(v[index]), size), 0.5 * (upper - lower)):
+                states[index] = "check"
+        result["values"][name] = {"start": before.tolist(), "value": v.tolist(), "plus_minus": moves.tolist(), "flag": states.tolist()}
     job.out.mkdir(parents=True, exist_ok=True)
     (job.out / "fit.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print_scores("today's values, fit recordings", result["today"], compare)
     print_scores("fitted, the same recordings", result["fit"], compare)
     if parts:
         print_scores("fitted, cross-validated (each recording predicted without it)", result["cross"], compare)
-    for name, flags in flag_counts(result).items():
-        print(f"{name}: " + ", ".join(f"{n} {flag}" for flag, n in flags.items()) + f" of {np.size(result['values'][name]['value'])}")
+    for name, counts in to_check(result).items():
+        print(f"{name}: {words_for(*counts)}")
     print(f"wrote {job.out / 'fit.json'}")
     return 0
 
 
-def flag_counts(result):
-    """{characteristic: {flag: number of values}}, only the ones with flags."""
+def to_check(result):
+    """{characteristic: (values to check, how many of them kept their start value, all values)}, only where there are any."""
     out = {}
     for name, v in result["values"].items():
-        for flag in np.asarray(v["flag"], object).ravel():
-            if flag:
-                counts = out.setdefault(name, {})
-                counts[flag] = counts.get(flag, 0) + 1
+        flags = np.asarray(v["flag"], object).ravel()
+        if (flags != "").any():
+            out[name] = int((flags != "").sum()), int((flags == "start value").sum()), len(flags)
     return out
+
+
+def words_for(unsure, kept, size):
+    """What the engineer has to check of one characteristic."""
+    if size == 1:
+        return "the engineer must check it" + (", it kept its start value" if kept else "")
+    return f"the engineer must check {unsure} of {size} values" + (f", {kept} of them kept their start value" if kept else "")
 
 
 def share_inside(share):
@@ -2231,13 +2220,7 @@ def report(job, r, dcm):
         lines.append(row(p["name"], duration(p['seconds']), *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
-    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value (for a cell of a curve or map near 0, of a tenth of the table's mean) or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
-             "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
-             "not smooth": "not smooth: the model switches or rounds with this value, here or somewhere on the way of the search, so it may have stopped at a wrong value and ± may be too small",
-             "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings, and the cross-validated error may come from its start value"}
-    for name, c in flag_counts(r).items():
-        size = np.asarray(r["values"][name]["flag"], object).size
-        weak += [f"- `{name}`: {f'{n} of {size} cells ' if size > 1 else ''}{words[flag]}" for flag, n in c.items()]
+    weak += [f"- `{name}`: {words_for(*counts)}" for name, counts in to_check(r).items()]
     for w in r["weak_ranges"]:
         span = f"{w['signal']} {w['from']:.6g}" + (f" to {w['to']:.6g}" if w["to"] > w["from"] else "")
         if w["share"] < 0.01:
@@ -2249,27 +2232,30 @@ def report(job, r, dcm):
               + ", ".join(f"{s} {a:.6g} to {b:.6g}" for s, (a, b) in r["range"].items()) + "."
               + "".join(f" Of {s} only {', '.join(f'{v:.10g}' for v in seen)} were recorded." for s, seen in r["states"].items() if 1 < len(seen) <= seen[-1] - seen[0]), ""]
     lines += [f"- {n}" for n in r["notes"]]
-    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step, and for one that makes up for the rounding of another at least that shift; rounding alone does not mark it as not settled.", ""]
+    lines += ["", "## Values", "", "± is how far a value can be off as far as the recordings tell. It is the larger of twice its standard error and how far it moves "
+              "in fits that leave out a third of the recordings and begin from other start values. Where the recordings do not pin a value, ± is the whole range of its limits.", "",
+              f"**{UNSURE}** = the engineer must check this value: ± is more than a quarter of it (in a curve or map at least a quarter of a tenth of the table's mean) or more than half of its limits, or too few recordings reach it and it kept its start value.", ""]
+    mark = lambda flag: f" {UNSURE}" if flag else ""
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
     if singles:
-        lines += [row("Characteristic", "Start", "Fitted", "±", "Unit", ""), row(*["---"] * 6)]
+        lines += [row("Characteristic", "Start", "Fitted", "±", "Unit"), row(*["---"] * 5)]
         for n in singles:
             v = r["values"][n]
-            lines.append(row(f"`{n}`", *(f"{np.ravel(v[key])[0]:{form}}" for key, form in (("start", ".6g"), ("value", ".6g"), ("plus_minus", ".2g"))), job.a2l[n].unit, np.ravel(v["flag"])[0]))
-    mark = {"": "", "kept": " k", "unsettled": " ?", "at limit": " !", "not smooth": " ~", "no effect": " 0", "not cross-checked": " *"}
+            start, value, off, flag = (np.ravel(v[key])[0] for key in ("start", "value", "plus_minus", "flag"))
+            lines.append(row(f"`{n}`", f"{start:.6g}", f"{value:.6g}{mark(flag)}", "start value" if flag == "start value" else f"{off:.2g}", job.a2l[n].unit))
     for n, v in r["values"].items():
         value, flag, table = np.asarray(v["value"]), np.asarray(v["flag"], object), job.tables[n]
         if value.size == 1:
             continue
-        lines += ["", f"### `{n}` {job.a2l[n].unit}", "", "k = kept, ? = not settled, ! = at its limit, ~ = not smooth, 0 = no effect, * = not cross-checked", ""]
+        lines += ["", f"### `{n}` {job.a2l[n].unit}", ""]
         x = [f"{a:g}" for a in table["x"]] or list(range(value.shape[0]))
         if value.ndim == 1:
             lines += [row("", *x), row(*["---"] * (len(x) + 1)), row("start", *[f"{a:.5g}" for a in v["start"]]),
-                      row("fitted", *[f"{a:.5g}{mark[f]}" for a, f in zip(value, flag)]), row("±", *["" if f == "kept" else f"{a:.2g}" for a, f in zip(v["plus_minus"], flag)])]
+                      row("fitted", *[f"{a:.5g}{mark(f)}" for a, f in zip(value, flag)]), row("±", *["start value" if f == "start value" else f"{a:.2g}" for a, f in zip(v["plus_minus"], flag)])]
         else:
             lines += [row("y \\ x", *x), row(*["---"] * (len(x) + 1))]
             pm = np.asarray(v["plus_minus"])
-            lines += [row(f"{y:g}", *[f"{value[i, j]:.5g}{mark[flag[i, j]]}" + (f" ±{pm[i, j]:.2g}" if flag[i, j] != "kept" else "") for i in range(value.shape[0])]) for j, y in enumerate(table["y"])]
+            lines += [row(f"{y:g}", *[f"{value[i, j]:.5g}{mark(flag[i, j])}" + (" start value" if flag[i, j] == "start value" else f" ±{pm[i, j]:.2g}") for i in range(value.shape[0])]) for j, y in enumerate(table["y"])]
     return "\n".join(lines) + "\n"
 
 

@@ -21,6 +21,8 @@ except ImportError as exc:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/bench-calibration/scripts"))
 import calfit  # noqa: E402
 
+calfit.WITHOUT_MEMORY = True  # most tests use a formula for one sample: the fit is the same, and quick
+
 A2L = '''ASAP2_VERSION 1 71
 /begin PROJECT P "a // not a comment, READ_ONLY"
 /begin MODULE M ""
@@ -158,7 +160,7 @@ class CalfitTest(unittest.TestCase):
         np.testing.assert_allclose(fitted[:3], want[:3], atol=0.2)
         self.assertEqual(fitted[3].tolist(), [7, 7, 7])  # no recording went above x = 20
         report = (out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("3 of 12 cells less data than 20 samples right at this point", report)
+        self.assertIn("`C_MAP`: the engineer must check 3 of 12 values, 3 of them kept their start value", report)
         self.assertIn("**ACCEPTED**", report)
         self.assertIn("proves little", report)  # the start values are made up in the job
         self.assertTrue((out / "check/r4.csv").exists())
@@ -180,6 +182,41 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(values["C_R"]["value"][0], 0.05, delta=0.001)
         self.assertAlmostEqual(values["C_C"]["value"][0], 3000, delta=60)
         self.assertEqual(values["C_C"]["flag"], [""])
+
+    def test_a_function_without_memory_is_refused(self):
+        with unittest.mock.patch.object(calfit, "WITHOUT_MEMORY", False):
+            code, out = self.run_tool("fit", self.map_job())
+        self.assertEqual(code, 2)
+        self.assertIn("not supported in this release", out)
+
+    def charge_job(self, last_input=601):
+        """A state of charge that is measured only before and after a run; the real one has a load that the model lacks."""
+        for k in range(6):
+            t, i = np.arange(601.0), np.repeat(self.random.uniform(10, 50, 61), 10)[:601]
+            s = 90 - np.cumsum(np.append(0, 0.002 * i[:-1] + 0.025))
+            self.csv(f"r{k}.csv", time=t, i=np.where(t <= last_input, i, np.nan), v=3 + 0.01 * i + self.random.normal(0, 0.001, 601), s=np.where(t % 600 == 0, s, np.nan))
+        return self.job('def start(u, measured, cal):\n    return {"s": measured["s"]}\ndef step(u, x, cal, dt):\n'
+                        '    return {"s": x["s"] - 0.002 * u["i"] * dt}, {"s": x["s"], "v": 3 + cal["C_R"] * u["i"]}\n', step_s=1.0, signals={"i": "i"}, check="r5.csv",
+                        compare={"s": {"channel": "s", "tolerance": 1}, "v": {"channel": "v", "tolerance": 0.1}}, fit=[{"name": "C_R", "start": 0.02}])
+
+    def test_the_sample_the_model_starts_from_is_not_scored(self):
+        job = self.charge_job()
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        code, out = self.run_tool("check", job)
+        self.assertEqual(code, 1, out)
+        self.assertIn("s is inside its tolerance of 1  only 0.0% of the time", out)
+
+    def test_an_output_measured_only_at_the_start_is_not_called_right(self):
+        code, out = self.run_tool("fit", self.charge_job(last_input=580))
+        self.assertEqual(code, 2, out)
+        self.assertIn("no measured s after the first sample", out)
+
+    def test_a_value_that_depends_on_where_the_search_starts_is_marked(self):
+        def make(k):
+            x = self.random.uniform(0, 30, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=6 * x + self.random.normal(0, 0.1, 400))
+        v = self.limit_job('{"z": cal["C_C"] * cal["C_LIMIT"] * u["x"]}', make, [{"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 2}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertEqual((v["C_C"]["flag"], v["C_LIMIT"]["flag"]), (["check"], ["check"]))
 
     def test_values_of_very_different_size_are_fitted_together(self):
         """A resistance of 0.05 and a heat capacity of 3000: the capacity did not move before the matrix was scaled."""
@@ -206,7 +243,7 @@ class CalfitTest(unittest.TestCase):
                        fit=[{"name": "C_C", "start": 3.65}, {"name": "C_R", "start": 0.5}])
         self.assertEqual(self.run_tool("fit", job), (0, unittest.mock.ANY))
         values = json.loads((self.dir / "calibration/fit.json").read_text(encoding="utf-8"))["values"]
-        self.assertEqual(values["C_R"]["flag"], ["unsettled"])
+        self.assertEqual(values["C_R"]["flag"], ["check"])
 
     def test_worse_values_are_rejected(self):
         job = self.map_job(start=[[truth(x, y) for y in Y] for x in X], noise=0)
@@ -252,11 +289,11 @@ class CalfitTest(unittest.TestCase):
 
     def test_an_integer_value_at_its_last_step_is_at_its_limit(self):
         self.run_tool("fit", self.line_job({"name": "C_BYTE", "start": 5}, slope=62, model='def predict(u, cal):\n    return {"z": cal["C_BYTE"] * u["x"]}\n'))
-        self.assertEqual(self.result()["values"]["C_BYTE"], {**self.result()["values"]["C_BYTE"], "value": [60.0], "flag": ["at limit"]})
+        self.assertEqual(self.result()["values"]["C_BYTE"], {**self.result()["values"]["C_BYTE"], "value": [60.0], "flag": ["check"]})
 
     def test_a_value_without_influence_is_marked(self):
         self.run_tool("fit", self.line_job({"name": "C_C", "start": 390, "min": 380, "max": 420}, model='def predict(u, cal):\n    return {"z": u["x"] + 0 * cal["C_C"]}\n'))
-        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["no effect"])
+        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["check"])
 
     def test_a_cell_only_two_recordings_reach_is_marked(self):
         job = self.map_job()
@@ -264,7 +301,7 @@ class CalfitTest(unittest.TestCase):
             x, y = self.random.uniform(0, 30, 400), self.random.uniform(0, 2, 400)
             self.csv(f"r{k}.csv", time=np.arange(400.0), x=x, y=y, z=truth(x, y))
         self.run_tool("fit", job)
-        self.assertEqual(set(self.result()["values"]["C_MAP"]["flag"][3]), {"not cross-checked"})
+        self.assertEqual(set(self.result()["values"]["C_MAP"]["flag"][3]), {"check"})
 
     def test_a_cell_that_only_the_fitted_model_reaches_is_fitted(self):
         """The curve is read at a computed temperature, which the start values keep far too low."""
@@ -290,7 +327,7 @@ class CalfitTest(unittest.TestCase):
                       fit=[{"name": "C_C", "start": 3}, {"name": "C_CURVE", "x": X, "start": 3}]))
         curve = self.result()["values"]["C_CURVE"]
         np.testing.assert_allclose(curve["value"], [0, 20, 40, 3], atol=0.1)
-        self.assertEqual(curve["flag"][3], "kept")
+        self.assertEqual(curve["flag"][3], "start value")
 
     def test_values_mostly_outside_the_tolerance_are_rejected(self):
         job = self.line_job({"name": "C_C", "start": 50}, offset=30)
@@ -356,7 +393,7 @@ class CalfitTest(unittest.TestCase):
 
     def test_a_value_far_beyond_its_limit_is_marked(self):
         self.run_tool("fit", self.line_job({"name": "C_C", "start": 5, "max": 10}, slope=50))
-        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["at limit"])
+        self.assertEqual(self.result()["values"]["C_C"]["flag"], ["check"])
 
     def test_a_heater_that_starts_at_zero_in_equilibrium_is_fitted(self):
         for k in range(4):
@@ -417,7 +454,7 @@ class CalfitTest(unittest.TestCase):
                                       compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_CURVE", "x": X, "start": 7}]))
             self.assertEqual(code, 0, out)
             curve = self.result()["values"]["C_CURVE"]
-            self.assertEqual((curve["value"][3], curve["flag"]), (7, ["", "", curve["flag"][2], "kept"]))
+            self.assertEqual((curve["value"][3], curve["flag"]), (7, ["", "", curve["flag"][2], "start value"]))
             np.testing.assert_allclose(curve["value"][:2], [0, 20], atol=0.5)
 
     def test_a_model_that_limits_a_table_does_not_hide_its_data(self):
@@ -435,7 +472,7 @@ class CalfitTest(unittest.TestCase):
                                       fit=[{"name": "C_CURVE", "x": X, "start": start, "min": low, "max": high}]))
             self.assertEqual(code, 0, out)
             curve = self.result()["values"]["C_CURVE"]
-            self.assertNotIn("kept", curve["flag"])
+            self.assertNotIn("start value", curve["flag"])
             code, out = self.run_tool("check", self.dir / "job.json")
             self.assertEqual(code, 0, out)
             self.assertIn("100%", out)
@@ -474,11 +511,11 @@ class CalfitTest(unittest.TestCase):
         v = go('np.where(u["x"] > cal["C_C"], cal["C_BYTE"], 2.0)', lambda x: np.where(x > 50, 5.0, 2.0),
                [{"name": "C_C", "start": 65, "max": 100}, {"name": "C_BYTE", "start": 5.5}])
         self.assertAlmostEqual(v["C_C"]["value"][0], 50, delta=1)
-        self.assertEqual((v["C_C"]["flag"], v["C_BYTE"]["flag"], v["C_BYTE"]["value"]), (["not smooth"], [""], [5]))
+        self.assertEqual((v["C_C"]["flag"], v["C_BYTE"]["flag"], v["C_BYTE"]["value"]), (["check"], [""], [5]))
         v = go('np.floor((cal["C_C"] * u["x"] + cal["C_CURVE_"]) / 0.05) * 0.05'.replace('cal["C_CURVE_"]', 'cal.curve("C_CURVE", 0 * u["x"])'),
                lambda x: 2.5 * x + 30 - 0.025, [{"name": "C_C", "start": 2.2}, {"name": "C_CURVE", "x": [0], "start": 35}])
         self.assertAlmostEqual(v["C_CURVE"]["value"][0], 30, delta=0.05)
-        self.assertEqual(v["C_CURVE"]["flag"], ["not smooth"])
+        self.assertEqual(v["C_CURVE"]["flag"], ["check"])
 
     def test_limits_and_thresholds_far_from_the_start_are_found(self):
         for model, true, start, goal in (
@@ -494,7 +531,7 @@ class CalfitTest(unittest.TestCase):
             self.assertEqual(code, 0, out)
             v = self.result()["values"]
             np.testing.assert_allclose([v["C_C"]["value"][0], v["C_LIMIT"]["value"][0]], goal, rtol=0.01)
-            self.assertEqual(v["C_LIMIT"]["flag"], ["" if start[1] == 390 else "not smooth"])
+            self.assertEqual(v["C_LIMIT"]["flag"], ["" if start[1] == 390 else "check"])
 
     def test_a_slow_output_counts_only_where_it_was_measured(self):
         model = 'def start(u, measured, cal):\n    return {"z": measured["z"]}\ndef step(u, x, cal, dt):\n    return {"z": x["z"] + dt * (u["x"] - x["z"]) / cal["C_C"]}, x\n'
@@ -535,7 +572,7 @@ class CalfitTest(unittest.TestCase):
         for _ in range(8):
             v = self.limit_job('{"z": np.minimum(cal["C_C"] * u["x"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 3}, {"name": "C_LIMIT", "start": 195}],
                                {"z": {"channel": "z", "tolerance": 5}})
-            self.assertEqual((v["C_LIMIT"]["value"], v["C_LIMIT"]["flag"]), ([195], ["no effect"]))
+            self.assertEqual((v["C_LIMIT"]["value"], v["C_LIMIT"]["flag"]), ([195], ["check"]))
 
     def test_a_limit_curve_that_starts_too_high_is_found(self):
         def make(k):
@@ -560,7 +597,7 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(2000.0), x=x, n=n, z=3 * np.interp(n, X, [1, 1.1, 1.2, 0.7]) * x + self.random.normal(0, 3, 2000))
         v = self.limit_job('{"z": cal["C_LIMIT"] * cal.curve("C_CURVE", u["n"]) * u["x"]}', make,
                            [{"name": "C_LIMIT", "start": 5}, {"name": "C_CURVE", "x": X, "start": 1}], {"z": {"channel": "z", "tolerance": 10}})
-        self.assertEqual((v["C_LIMIT"]["flag"], v["C_CURVE"]["flag"]), (["unsettled"], ["unsettled"] * 4))
+        self.assertEqual((v["C_LIMIT"]["flag"], v["C_CURVE"]["flag"]), (["check"], ["check"] * 4))
 
     def test_a_limit_is_found_beside_a_slow_output(self):
         def make(k):
@@ -587,7 +624,7 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(1000.0), x=x, n=x, z=20 + 4 * x + self.random.normal(0, 0.5, 1000))
         v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"])}', make, [{"name": "C_CURVE", "x": X, "start": [40, 120, 200, 280]}], {"z": {"channel": "z", "tolerance": 5}})
         np.testing.assert_allclose(v["C_CURVE"]["value"][:3], [20, 60, 100], atol=0.3)
-        self.assertEqual((v["C_CURVE"]["value"][3], v["C_CURVE"]["flag"][3]), (280, "kept"))
+        self.assertEqual((v["C_CURVE"]["value"][3], v["C_CURVE"]["flag"][3]), (280, "start value"))
 
     def test_a_state_may_be_true_or_false_and_a_time_counted_in_steps(self):
         for k in range(6):
@@ -602,7 +639,7 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         v = self.result()["values"]["C_C"]
         self.assertTrue(5 <= v["value"][0] < 6)
-        self.assertEqual(v["flag"], ["not smooth"])
+        self.assertEqual(v["flag"], ["check"])
 
     def test_a_part_without_a_sample_of_a_slow_output(self):
         for k in range(5):
@@ -621,8 +658,7 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(600.0), x=x, n=x, z=0.2 * x + self.random.normal(0, 0.05, 600))
         v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"])}', make, [{"name": "C_CURVE", "x": X, "start": [0, 1.6, 3.2, 4.8]}], {"z": {"channel": "z", "tolerance": 1}})["C_CURVE"]
         self.assertAlmostEqual(v["value"][2], 4, delta=0.03)
-        self.assertEqual(v["flag"][2:], ["", "kept"])
-        self.assertLess(v["plus_minus"][2], 0.05)
+        self.assertEqual(v["flag"][2:], ["check", "start value"])  # only the two together are known
 
     def test_a_kept_cell_does_not_pin_values_that_trade_off(self):
         def make(k):
@@ -632,7 +668,7 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(600.0), x=x, n=x, z=np.interp(x, X, [3, 8, 17, 23]) + 10 + self.random.normal(0, 0.3, 600))
         values = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) + cal["C_LIMIT"]}', make, [{"name": "C_CURVE", "x": X, "start": 1}, {"name": "C_LIMIT", "start": 0}],
                                 {"z": {"channel": "z", "tolerance": 1}}, a2l=("0 3 READ_ONLY", "-100 100"))
-        self.assertEqual((values["C_CURVE"]["flag"], values["C_LIMIT"]["flag"]), (["unsettled"] * 3 + ["kept"], ["unsettled"]), values)
+        self.assertEqual((values["C_CURVE"]["flag"], values["C_LIMIT"]["flag"]), (["check"] * 3 + ["start value"], ["check"]), values)
 
     def test_a_kept_cell_does_not_pin_the_level_of_a_table_read_twice(self):
         def make(k):
@@ -643,16 +679,16 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(600.0), x=x, n=n, z=np.interp(x, X, [13, 18, 27, 33]) - np.interp(n, X, [13, 18, 27, 33]) + self.random.normal(0, 0.3, 600))
         for start in (0, 1, 5):
             v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) - cal.curve("C_CURVE", u["n"])}', make, [{"name": "C_CURVE", "x": X, "start": start}], {"z": {"channel": "z", "tolerance": 1}})["C_CURVE"]
-            self.assertEqual(v["flag"], ["unsettled"] * 3 + ["kept"], v)
+            self.assertEqual(v["flag"], ["check"] * 3 + ["start value"], v)
 
-    def test_a_trade_off_elsewhere_does_not_unsettle_a_cell_beside_a_kept_one(self):
+    def test_a_trade_off_marks_only_the_values_in_it(self):
         def make(k):
             x = self.random.permutation(np.repeat([0.0, 10.0, 20.05], 200))
             n = self.random.uniform(1, 5, 600)
             return dict(time=np.arange(600.0), x=x, n=n, z=np.interp(x, X, [1, 2, 4, 7]) * n + 5 + self.random.normal(0, 0.05, 600))
         values = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) * u["n"] + cal["C_C"] + cal["C_LIMIT"]}', make,
                                 [{"name": "C_CURVE", "x": X, "start": 3}, {"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 2}], {"z": {"channel": "z", "tolerance": 1}})
-        self.assertEqual((values["C_CURVE"]["flag"], values["C_C"]["flag"], values["C_LIMIT"]["flag"]), (["", "", "", "kept"], ["unsettled"], ["unsettled"]), values)
+        self.assertEqual((values["C_CURVE"]["flag"], values["C_C"]["flag"], values["C_LIMIT"]["flag"]), (["", "", "check", "start value"], ["check"], ["check"]), values)
 
     def test_a_reciprocal_integer_with_a_limit_of_zero(self):
         def make(k):
@@ -682,14 +718,14 @@ class CalfitTest(unittest.TestCase):
             x, n = self.random.uniform(0, 100, 500), self.random.uniform(0, 80, 500)
             return dict(time=np.arange(500.0), x=x, n=n, z=3 * x + self.random.normal(0, 1, 500))
         v = self.limit_job('{"z": cal["C_C"] * u["x"] + np.where(u["n"] > 90, cal["C_LIMIT"], 0)}', make, [{"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 5}], {"z": {"channel": "z", "tolerance": 3}})
-        self.assertEqual((v["C_C"]["flag"], v["C_LIMIT"]["flag"]), ([""], ["no effect"]))
+        self.assertEqual((v["C_C"]["flag"], v["C_LIMIT"]["flag"]), ([""], ["check"]))
 
     def test_no_number_where_nothing_was_measured_changes_no_mark(self):
         def make(k):
             x = np.where(np.arange(500) < 10, 0, self.random.uniform(1, 100, 500))
             return dict(time=np.arange(500.0), x=x, n=x, z=np.where(x > 0, 100 * x / np.maximum(x + np.where(x > 70, 9, 4), 1), np.nan))
         v = self.limit_job('{"z": 100 * u["x"] / np.where(u["x"] > 0, u["x"] + np.where(u["x"] > cal["C_LIMIT"], 9, 4), 0)}', make, [{"name": "C_LIMIT", "start": 60}], {"z": {"channel": "z", "tolerance": 1}})
-        self.assertEqual(v["C_LIMIT"]["flag"], ["not smooth"])
+        self.assertEqual(v["C_LIMIT"]["flag"], ["check"])
 
     def test_a_limit_curve_alone_that_starts_too_high(self):
         def make(k):
@@ -718,7 +754,7 @@ class CalfitTest(unittest.TestCase):
                            [{"name": "C_CURVE", "x": X, "start": [300] * 4}], {"z": {"channel": "z", "tolerance": 5}})["C_CURVE"]
         self.assertAlmostEqual(v["value"][3], 60, delta=2)
         self.assertAlmostEqual(v["value"][2], 220, delta=6)
-        self.assertNotIn("not smooth", v["flag"])
+        self.assertNotIn("check", v["flag"])
 
     def test_values_that_trade_off_under_a_limit_are_not_settled(self):
         def make(k):
@@ -726,7 +762,7 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(15000.0), x=x, n=n, z=np.clip(np.interp(x, X, [0, 10, 25, 40]) + 0.5 * n - 10, 0, 60) + self.random.normal(0, 1, 15000))
         v = self.limit_job('{"z": np.clip(cal.curve("C_CURVE", u["x"]) + 0.5 * u["n"] - cal["C_LIMIT"], 0, 60)}', make,
                            [{"name": "C_CURVE", "x": X, "start": [5] * 4}, {"name": "C_LIMIT", "start": 30}], {"z": {"channel": "z", "tolerance": 5}}, ("0 3 READ_ONLY", "-500 500"))
-        self.assertEqual(v["C_LIMIT"]["flag"] + v["C_CURVE"]["flag"], ["unsettled"] * 5)
+        self.assertEqual(v["C_LIMIT"]["flag"] + v["C_CURVE"]["flag"], ["check"] * 5)
 
     def test_a_counter_is_not_rounded_to_the_step_before(self):
         text = A2L.replace("C_LOCKED", "C_LIMIT").replace("0 3 READ_ONLY", "0 200").replace("RL_F 0 CM_ID 0 200", "RL_B 0 CM_ID 0 200")
@@ -744,7 +780,7 @@ class CalfitTest(unittest.TestCase):
             self.assertEqual(self.run_tool("fit", job)[0], 0)
             v = self.result()["values"]["C_LIMIT"]
             self.assertLess(self.result()["fit"]["z"]["mse"], 1)
-            self.assertEqual((v["flag"], v["plus_minus"]), (["not smooth"], [1]))
+            self.assertEqual(v["flag"], ["check"])
 
     def test_the_others_make_up_for_a_coarse_integer(self):
         for layout, unit in (("RL_F", "CM_ID"), ("RL_W", "CM_FINE")):
@@ -772,7 +808,7 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(self.run_tool("fit", job)[0], 0)
         v = self.result()["values"]["C_C"]
         self.assertGreater(v["plus_minus"][0], 1.5)
-        self.assertEqual(v["flag"], ["unsettled"])
+        self.assertEqual(v["flag"], ["check"])
 
     def test_a_tight_limit_holds_what_trades_off_with_it(self):
         def make(k):
@@ -898,7 +934,7 @@ class CalfitTest(unittest.TestCase):
                                                   compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_C", "start": 9.9}, {"name": "C_BYTE", "start": 4}]))
         self.assertEqual(code, 0, out)
         v = self.result()["values"]
-        self.assertEqual((v["C_C"]["flag"], v["C_BYTE"]["flag"]), (["not cross-checked"], [""]))
+        self.assertEqual((v["C_C"]["flag"], v["C_BYTE"]["flag"]), (["check"], [""]))
 
     def test_mistakes_in_the_job_are_refused(self):
         rows = [[truth(x, y) for x in X] for y in Y]
@@ -1093,7 +1129,7 @@ class CalfitTest(unittest.TestCase):
             value = np.sin(fast / 7) + fast / 100
             rows = [f"{t:.9g},{v:.12g},{v if i % rate == 0 else '-'}" for i, (t, v) in enumerate(zip(fast, value))]
             part = self.recording("time,a,m\n" + "\n".join(rows), {"a": {"channel": "a"}})[0]
-            np.testing.assert_allclose(part["u"]["a"], part["m"]["m"], atol=4e-3)  # half a fast sample of shift gives 0.03
+            np.testing.assert_allclose(part["u"]["a"], np.append(0, part["m"]["m"][1:]), atol=4e-3)  # half a fast sample of shift gives 0.03
 
     def test_a_held_signal_is_not_late_with_unix_time(self):
         for start in (0, 1700000000.1, 1700000000.123):
@@ -1321,7 +1357,7 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         v = self.result()["values"]
         np.testing.assert_allclose(v["C_CURVE"]["value"], [10, 40, 50], atol=0.3)
-        self.assertNotIn("kept", v["C_CURVE"]["flag"])
+        self.assertNotIn("start value", v["C_CURVE"]["flag"])
 
     def test_the_edge_of_where_the_model_has_a_number(self):
         def make(k):
@@ -1398,7 +1434,7 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual((len(parts), kept), (1, 1))
         self.assertIn("k was measured for only 42% of 600 s", note)
         self.assertNotIn("could be used", note)
-        self.assertEqual(int(np.isfinite(parts[0]["m"]["k"]).sum()), 250)
+        self.assertEqual(int(np.isfinite(parts[0]["m"]["k"]).sum()), 249)  # the first one is where the model starts
 
     def test_a_full_scale_integer_above_a_rounded_limit(self):
         text = A2L.replace("COEFFS_LINEAR 0.5 -40", "COEFFS_LINEAR 0.390625 0").replace("CM_LIN 0.2 60.3", "CM_LIN 0 99.6")
@@ -1434,7 +1470,7 @@ class CalfitTest(unittest.TestCase):
             return dict(time=np.arange(400.0), x=x, n=n, z=np.interp(x, axis, truth) + 15 * n + self.random.normal(0, 0.2, 400))
         v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) + cal["C_LIMIT"] * u["n"]}', make, [{"name": "C_CURVE", "x": axis, "start": [100, 110, 120, 180, 200]}, {"name": "C_LIMIT", "start": 5}],
                            {"z": {"channel": "z", "tolerance": 5}}, ("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"))
-        self.assertEqual(v["C_CURVE"]["flag"][3:], ["kept", "kept"])
+        self.assertEqual(v["C_CURVE"]["flag"][3:], ["start value", "start value"])
         self.assertEqual(v["C_CURVE"]["value"][3:], [180, 200])
         np.testing.assert_allclose(v["C_CURVE"]["value"][:3], truth[:3], atol=0.2)
         self.assertEqual(v["C_LIMIT"]["value"], [15])
@@ -1483,14 +1519,14 @@ class CalfitTest(unittest.TestCase):
         self.assertLess(self.result()["range"]["x"][1], 152)
         self.assertRegex((self.dir / "calibration" / "report.md").read_text(encoding="utf-8"), r"\| x (49|50)(\.\d+)?%")
 
-    def test_an_integer_rounded_onto_its_limit_is_not_at_the_limit(self):
+    def test_an_integer_rounded_onto_its_limit_keeps_its_own_plus_minus(self):
         def make(k):
             x = self.random.uniform(0, 10, 400)
             return dict(time=np.arange(400.0), x=x, n=x, z=3 * x + 0.2 + self.random.normal(0, 0.1, 400))
         v = self.limit_job('{"z": cal["C_C"] * u["x"] + cal["C_LIMIT"]}', make, [{"name": "C_C", "start": 5}, {"name": "C_LIMIT", "start": 5}], {"z": {"channel": "z", "tolerance": 1}},
                            ("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"))
         self.assertEqual(v["C_LIMIT"]["value"], [0])
-        self.assertNotEqual(v["C_LIMIT"]["flag"], ["at limit"])
+        self.assertLess(v["C_LIMIT"]["plus_minus"][0], 1)
 
     def test_two_equal_start_values_in_a_minimum(self):
         def make(k):
@@ -1535,7 +1571,7 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) + cal["C_C"]}', make,
                            [{"name": "C_CURVE", "x": X, "start": [326, 426, 526, 786]}, {"name": "C_C", "start": 4, "min": -300, "max": 300}],
                            {"z": {"channel": "z", "tolerance": 5}}, curve="0 1200")
-        self.assertEqual(v["C_CURVE"]["flag"], ["unsettled"] * 4, v)
+        self.assertEqual(v["C_CURVE"]["flag"], ["check"] * 4, v)
 
     def test_every_cell_of_a_limit_curve_is_found(self):
         def steps(low, high, hold):  # a new set point every `hold` seconds, reached within 20

@@ -52,14 +52,7 @@ The script runs many candidates and all recordings at once, so every value is a 
 | `cal.map("NAME", x, y)` | a MAP at x and y, bilinear, held at the edges |
 | `cal.block("NAME", 3)` | value 3 of a VAL_BLK, counted from 0 |
 
-**Without memory** (a torque map, a sensor curve):
-
-```python
-def predict(u, cal):
-    return {"torque": cal.map("TQ_Map", u["speed"], u["current"]) - cal.curve("TQ_Friction", u["speed"])}
-```
-
-**With memory** (temperatures, state of charge, filters). `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step:
+The model has two functions, `start` and `step`. `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step. The first sample of each output is where the model starts, so it is in no score: an output needs at least one more in every recording that is to say something about it.
 
 ```python
 def start(u, measured, cal):
@@ -76,13 +69,13 @@ def step(u, x, cal, dt):
 
 `step` never sees the measured outputs, so the model cannot copy them.
 
-**Fix one value of every group that only acts as a ratio or a sum.** In the torque example, any curve over speed can move from `TQ_Friction` into `TQ_Map`, so fit only one of the two. In the thermal example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
+**Fix one value of every group that only acts as a ratio or a sum.** In this example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
 
 ## Results, in the `out` folder
 
 | File | Content |
 |---|---|
-| `fit.json` | Values, cross-validated errors and marks, after `fit` |
+| `fit.json` | Values, cross-validated errors and what the engineer must check (`flag`: empty, `check`, or `start value` for a value that was not fitted), after `fit` |
 | `report.md` | The report, after `check`. A new `fit` removes it and the DCM file |
 | `calibration.dcm` or `calibration-rejected.dcm` | The fitted values with their axes, after `check` |
 | `check/*.csv` | Inputs, measured, fitted and start-value curves of each held-out recording |
@@ -95,11 +88,11 @@ def step(u, x, cal, dt):
 | You see | Try |
 |---|---|
 | Cross-validated error far above the fit error | Fewer values, or coarser tables |
-| Error grows during a recording | A missing slow effect: another heat node, a drift, a wrong start state (that also bends the fitted values, without a mark) |
+| Error grows during a recording | A missing slow effect: another heat node, a drift, a wrong start state (that also bends the fitted values, without the mark) |
 | Error only in one input range | A curve over that input instead of one value |
-| Many values not settled | Fix the known ones; remove effects the data cannot show |
-| A curve is looked up at an input with a fitted gain or offset | Fix the curve or the gain and offset. Fitted together the search can stop one axis point beside the right place, without a mark |
-| Several values that shape one curve (a tyre formula, `B`, `C` and `E`) | Another combination can fit just as well, without a mark: the output is right, the values are no physical constants. Compare fits from other start values, or fix the known ones. The same holds for break points, such as a dead band, that start far from the right place |
-| The error stays large in a model with a knee, a break point or an optimum, with values at a limit or not settled | The fit can stop at a wrong place. Try other start values for the break point or the optimum |
+| Many values marked `!` | Fix the known ones; remove effects the data cannot show |
+| A curve is looked up at an input with a fitted gain or offset | Fix the curve or the gain and offset. Fitted together the search can stop one axis point beside the right place, not always with the mark |
+| Several values that shape one curve (a tyre formula, `B`, `C` and `E`) | Another combination can fit just as well, not always with the mark: the output is right, the values are no physical constants. Compare fits from other start values, or fix the known ones. The same holds for break points, such as a dead band, that start far from the right place |
+| The error stays large in a model with a knee, a break point or an optimum, with values at a limit or marked `!` | The fit can stop at a wrong place. Try other start values for the break point or the optimum |
 | "no finite result with the start values" | The model divides by zero there (a speed of 0, for example: guard it with `np.maximum`), or the start values make it unstable: check units and `step_s` |
 | Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes. Take limits that the recordings never reach out of `fit`: the search tries many start values for them, with `--quick` too. It does the same for the cells of a large map that lie behind a limit, where only less data helps |
