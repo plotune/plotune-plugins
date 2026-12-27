@@ -1441,6 +1441,18 @@ class CalfitTest(unittest.TestCase):
             for value, flag, x in zip(v["value"], v["flag"], X):
                 self.assertTrue(flag or abs(value - (60 - 6 * x)) < 5, v)
 
+    def test_a_poor_output_does_not_hide_what_a_good_one_says(self):
+        def make(k):
+            x, n = (np.interp(np.arange(600), np.arange(0, 700, 30), self.random.uniform(0, 30, 24)) for _ in range(2))
+            slow = np.interp(np.arange(600), np.arange(0, 700, 60), self.random.normal(0, 4, 12))
+            return dict(time=np.arange(600.0), x=x, n=n, z=5 * n + slow, p=np.interp(x, X, [-0.2, 0.1, 0.2, 0.3]) + self.random.normal(0, 0.02, 600))
+        v = self.limit_job('{"z": cal["C_C"] * u["n"], "p": cal.curve("C_CURVE", u["x"])}', make,
+                           [{"name": "C_C", "start": 4}, {"name": "C_CURVE", "x": X, "start": [-0.15, 0.07, 0.14, 0.22]}],
+                           {"z": {"channel": "z", "tolerance": 3}, "p": {"channel": "p", "tolerance": 0.5}}, curve="-0.5 0.5")["C_CURVE"]
+        np.testing.assert_allclose(v["value"], [-0.2, 0.1, 0.2, 0.3], atol=0.01)
+        self.assertEqual(v["flag"], [""] * 4)
+        self.assertLess(max(v["plus_minus"]), 0.02)
+
     def test_a_step_to_the_edge_of_instability_is_taken_back(self):
         class Edge:  # beside the lower limit the error is a number, but not one step further
             outputs, compared = ["y"], 100

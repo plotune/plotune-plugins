@@ -927,14 +927,14 @@ class Batch:
         return total if each else total.sum(0)
 
     def lasting(self, cal):
-        """How many samples in a row say the same about the error: 1 for noise that is new in every sample."""
+        """Per output, how many samples in a row say the same about its error: 1 for noise that is new in every sample."""
         sums, squares = np.zeros((len(self.outputs), 4 * self.owner[1])), 0.0
         for y, m, at in self.run(cal):
             r = np.nan_to_num((y[:, 0] - m) / self.tolerance[:, None])
-            squares += float((r * r).sum())
+            squares = squares + (r * r).sum(1)
             for total, one in zip(sums, r):
                 np.add.at(total, self.block(at, m.shape[1]), one)
-        return max(1.0, float((sums ** 2).sum()) / max(squares, 1e-300))
+        return np.maximum(1.0, (sums ** 2).sum(1) / np.maximum(squares, 1e-300))
 
     def influence(self, tables, cells, step):
         """[cell, recording]: in how many samples a cell changes a measured output or, with a memory, the next state.
@@ -972,11 +972,13 @@ class Batch:
     def normal(self, tables, free, p, lower, upper, blocks=None):
         """Gauss-Newton matrix and gradient from finite differences, all parameters in one run.
 
-        `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording."""
+        `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording. Then the third
+        result is not the error, but the matrix with every output weighted by the size of its own errors."""
         h = self._steps(tables, free, p, lower, upper)
         n = len(free)
         if blocks is not None:
             h = self._finer(tables, free, p, h)
+            weight = np.sqrt(self.errors(Cal(tables, free, p[None]), True) / self.counts[:, None])[:, :, None]
         cal = Cal(tables, free, np.vstack([p, p + np.diag(h)]))
         H, g, total, held = np.zeros((n, n)), np.zeros(n), 0.0, []
 
@@ -992,8 +994,11 @@ class Batch:
             ok = ~np.isnan(m)
             r = np.where(ok, (y[:, 0] - m) / self.tolerance[:, None], 0.0)
             J = np.where(ok[:, None], (y[:, 1:] - y[:, :1]) / self.tolerance[:, None, None], 0.0) / h[None, :, None]
-            total += float((r * r).sum())
-            if blocks is not None:
+            if blocks is None:
+                total += float((r * r).sum())
+            else:
+                noisy = (J * weight).transpose(1, 0, 2).reshape(n, -1)
+                total = total + noisy @ noisy.T
                 np.add.at(blocks, self.block(at, m.shape[1]), np.einsum("onk,ok->kn", J, r))
             held.append((J.transpose(1, 0, 2).reshape(n, -1), r.ravel()))
             if len(held) >= 64 or sum(a.size for a, _ in held) > 2e6:
@@ -1465,7 +1470,7 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     make every value look certain. The larger of two estimates: every recording, or every quarter of one, as one observation."""
     recordings = batch.owner[1]
     quarters = np.zeros((4 * recordings, len(free)))
-    H, _, total = batch.normal(tables, free, p, lower, upper, quarters)
+    H, _, noise = batch.normal(tables, free, p, lower, upper, quarters)
     no_slope = np.diag(H) == 0
     H = H + np.diag(np.broadcast_to(pull, len(free)))
     scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
@@ -1475,7 +1480,7 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     spread = lambda blocks: np.sqrt((((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)) / scale
     sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
     # Where a single stretch pins a value there is nothing to compare it with: then at least the noise of its samples.
-    sigma = np.maximum(sigma, np.sqrt(total / batch.compared * np.maximum(np.diag(inverse), 0)) / scale)
+    sigma = np.maximum(sigma, np.sqrt(np.maximum(np.diag(inverse @ (noise / np.outer(scale, scale)) @ inverse), 0)) / scale)
     # A direction the data does not see at all, such as two values that only act as a sum, leaves its values free.
     # Judged in the values themselves too: a cell with little data moves with the rest, but is small in the scaled direction.
     free_to_move = (direction[:, ~sure] ** 2).sum(1) > 1e-3
@@ -1627,10 +1632,11 @@ def bounds(batch, tables, free, p, lower, upper, old):
         shows = 9 * np.sqrt(now / batch.compared / np.diag(H))
     size = np.where(np.isfinite(shows), np.maximum(size, shows), size)
     tries = np.clip(np.concatenate([p[None], p + np.diag(size), p - np.diag(size)]), lower, upper)
-    errors = batch.errors(Cal(tables, free, tries))
-    slack = 9 * errors[0] / batch.compared
+    # Every output by itself: the errors of a poor one must not hide what a good one says.
+    errors = batch.errors(Cal(tables, free, tries), True)
+    slack = 9 * errors[:, :1] / batch.counts[:, None] + 1e-9 * batch.compared
     moved = np.abs(tries[1:] - p).max(1).reshape(2, -1)
-    room, whole, same = moved > 0.5 * quarter, moved > 0.999 * size, (errors[1:] <= errors[0] + slack).reshape(2, -1)
+    room, whole, same = moved > 0.5 * quarter, moved > 0.999 * size, (errors[:, 1:] <= errors[:, :1] + slack).all(0).reshape(2, -1)
     flat = (room & whole & same).any(0) | (room.any(0) & same.all(0))  # a step cut short by a limit says nothing about the other side
     # Behind a limit the error hardly rises all the way to the end of the range. Errors that last for seconds say less than as
     # many separate ones, so there a larger rise can be chance.
@@ -1638,15 +1644,15 @@ def bounds(batch, tables, free, p, lower, upper, old):
     if len(k):
         ends = np.repeat(p[None], len(k), 0)
         ends[np.arange(len(k)), k] = np.where(side == 0, upper[k], lower[k])
-        rise = batch.errors(Cal(tables, free, ends)) - errors[0]
-        flat[k[rise <= slack * batch.lasting(Cal(tables, free, p[None]))]] = True
+        rise = batch.errors(Cal(tables, free, ends), True) - errors[:, :1]
+        flat[k[(rise <= slack * batch.lasting(Cal(tables, free, p[None]))[:, None]).all(0)]] = True
     beside = np.where(same & ~whole, moved / 2, 0).max(0)
-    p, now = p.copy(), errors[0]
+    p, now = p.copy(), errors[:, :1]
     for k in np.flatnonzero(flat & (p != old)):
         q = p.copy()
         q[k] = old[k]
-        error = float(batch.errors(Cal(tables, free, q[None]))[0])
-        if error <= min(now + slack, errors[0] * (1 + 1e-3) + slack):
+        error = batch.errors(Cal(tables, free, q[None]), True)
+        if (error <= np.minimum(now, errors[:, :1] * (1 + 1e-3)) + slack).all():
             p, now = q, error
     return p, flat, beside
 
@@ -2184,7 +2190,7 @@ def report(job, r, dcm):
     words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value (for a cell of a curve or map near 0, of a tenth of the table's mean) or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
              "not smooth": "not smooth: the model switches or rounds with this value, here or somewhere on the way of the search, so it may have stopped at a wrong value and ± may be too small",
-             "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
+             "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings, and the cross-validated error may come from its start value"}
     for name, c in flag_counts(r).items():
         size = np.asarray(r["values"][name]["flag"], object).size
         weak += [f"- `{name}`: {f'{n} of {size} cells ' if size > 1 else ''}{words[flag]}" for flag, n in c.items()]

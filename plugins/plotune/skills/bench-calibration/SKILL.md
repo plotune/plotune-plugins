@@ -30,7 +30,7 @@ Do not guess 4 or 5 silently. State what you assumed.
    python scripts/calfit.py fit job.json           # with cross-validation: each recording predicted without it
    ```
 
-   Judge by the cross-validated error. If it is much larger than the error on the fit recordings, the model has more freedom than the data supports: fit fewer values.
+   Judge by the cross-validated error. If it is much larger than the error on the fit recordings, the model has more freedom than the data supports: fit fewer values. Unless the large errors are at cells marked "not cross-checked": those were predicted with their start values there, so record these points again.
 4. **Score once, when the model is final.**
 
    ```sh
