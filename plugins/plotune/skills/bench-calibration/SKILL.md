@@ -56,7 +56,7 @@ What to do about a marked value:
 - When two values trade off against each other, fix one of them at a known value.
 - When it stands at its limit, the limit is wrong or the formula lacks an effect. For a threshold, try several start values and compare the cross-validated errors.
 
-A value without the mark can still be wrong when the formula is wrong.
+A value without the mark can still be wrong when the formula is wrong. And ± is somewhat small when only two or three recordings reach a value, or when the measured start state is noisy: in tests with a known answer, some unmarked values were 1 to 3% off with a ± below that.
 
 - `calibration-rejected.dcm` means the values failed: no better than the start values, outside the tolerance more than half the time, an error above `max_error`, or moments where the model gives no number. Say so first. Never rename it.
 - "Accepted" only means better than the start values, inside the tolerance at least half the time and inside every `max_error`. Pass on the rest of that line too: the share inside the tolerance and any output that got worse.
