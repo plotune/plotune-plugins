@@ -1058,6 +1058,24 @@ class CalfitTest(unittest.TestCase):
         parts = self.recording("time,a,gear,m\n" + "\n".join(",".join(map(str, a)) for a in rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})
         self.assertEqual([(round(p["t"][0]), p["u"]["gear"][0]) for p in parts], [(0, 3), (120, 4)])
 
+    def test_only_the_imported_helper_files_count(self):
+        for name, text in {"model": "import numpy as np\nfrom maths import f\n", "maths": "import deep.er\n", "plot": "1", "er": "1"}.items():
+            (self.dir / f"{name}.py").write_text(text)
+        (self.dir / "deep").mkdir()
+        (self.dir / "deep" / "er.py").write_text("1")
+        self.assertEqual([f.relative_to(self.dir.resolve()).as_posix() for f in calfit.helper_files(self.dir / "model.py")], ["deep/er.py", "maths.py", "model.py"])
+
+    def test_a_state_has_no_weak_range_between_its_values(self):
+        part = {"name": "a", "u": {"gear": np.repeat([1.0, 3.0], [500, 4]), "x": np.append(np.linspace(0, 1, 503), 9)}, "m": {"z": np.zeros(504)}}
+        rows = calfit.weak_ranges([part], {"a": {"z": np.append(np.zeros(503), 90.0)}}, {"signals": {"gear": 0, "x": 0}, "compare": {"z": {"tolerance": 1}}})
+        self.assertEqual([(r["signal"], r["from"], r["to"], bool(r["rmse"])) for r in rows][:1], [("gear", 3, 3, True)])
+        self.assertEqual(sum(r["signal"] == "x" for r in rows), 4)
+
+    def test_extended_limits_hold_for_a_kept_value(self):
+        path = self.dir / "e.a2l"
+        path.write_text(A2L.replace("0 3 READ_ONLY", "0 3 EXTENDED_LIMITS -5 30"), encoding="utf-8")
+        self.assertIn((-5, 30), [c.widest for c in calfit.read_a2l(path)[0].values()])
+
     def test_many_short_holes_are_still_holes(self):
         rows = [f"{k},{k},{1 if k == 0 else 2 if k == 5 else ''},1" for k in range(600) if k % 17 < 13]
         parts = self.recording("time,a,gear,m\n" + "\n".join(rows), {"a": {"channel": "a"}, "gear": {"channel": "gear", "hold": True}})

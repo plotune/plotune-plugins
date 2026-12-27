@@ -8,6 +8,7 @@ The job file, the model file and the results are described in SKILL.md and refer
 Needs Python 3.9+ and numpy. PLTX recordings also need pltxfile, MF4 recordings asammdf.
 """
 import argparse
+import ast
 import csv
 import glob
 import hashlib
@@ -151,6 +152,11 @@ class Characteristic:
             self.lower, self.upper = number(tokens[7]), number(tokens[8])
         except ValueError:
             self.lower = self.upper = np.nan
+        self.widest = (self.lower, self.upper)  # what the Calibration panel accepts
+        try:
+            self.widest = tuple(number(t) for t in after(tokens[9:], "EXTENDED_LIMITS", 2) or self.widest)
+        except ValueError:
+            pass
         try:
             self.axis_points = [int(number(t[3])) for k, t, _ in children if k == "AXIS_DESCR" and len(t) > 3]  # at most
         except (ValueError, OverflowError):
@@ -443,6 +449,8 @@ def read_mf4(path, channels, job):
             s = f.get(group=places[0][0], index=places[0][1])
             if (s.master_metadata or ("", 1))[1] not in (0, 1):
                 raise JobError(f"{c} is recorded over {s.master_metadata[0]}, not over time")
+            if s.samples.ndim > 1 or s.samples.dtype.names:
+                raise JobError(f"{c} is an array; write the element you want, such as \"{c}[0]\"")
             v, numeric = s.samples, s.samples.dtype.kind in "fiub"
             if not numeric or np.isnan(v).any():  # text for some numbers or all of them
                 raw = f.get(group=places[0][0], index=places[0][1], raw=True)
@@ -726,6 +734,26 @@ def load_model(path):
     if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
         raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
     return module
+
+
+def helper_files(path):
+    """The model file and the files beside it that it imports, also through each other."""
+    folder, found, todo = Path(path).resolve().parent, set(), [Path(path).resolve()]
+    while todo:
+        f = todo.pop()
+        if f in found:
+            continue
+        found.add(f)
+        try:
+            tree = ast.parse(f.read_bytes())
+        except (SyntaxError, ValueError):  # loading the model says more
+            continue
+        for node in ast.walk(tree):
+            names = [a.name for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
+            for name in [getattr(node, "module", None) or "", *names]:
+                top = folder / (name.split(".")[0] or "-")
+                todo += [p for p in (top.with_name(top.name + ".py"), *(sorted(top.rglob("*.py")) if top.is_dir() else [])) if p.is_file()]
+    return sorted(found)
 
 
 class Batch:
@@ -1153,7 +1181,7 @@ class Job:
             raise JobError(f"{name}: not in the A2L")
         if c.conversion.c is not None and not c.lower < c.upper and "min" in item and "max" in item:
             self.notes.append(f"{name}: its limits in the A2L are {c.lower:g} to {c.upper:g}, so the Calibration panel refuses the fitted value until the A2L has real ones")
-            c.lower, c.upper = item["min"], item["max"]  # the job's are the only ones
+            c.lower, c.upper = c.widest = item["min"], item["max"]  # the job's are the only ones
         why = c.why_not()
         if why:
             raise JobError(f"{name}: {why}")
@@ -1261,7 +1289,7 @@ class Job:
     def digest(self):
         """Changes when anything the fit depends on changes: job, model and its helper files, A2L, start DCM, recordings."""
         h = hashlib.sha256()
-        for f in [self.path, *sorted(self.model_path.parent.glob("*.py")), self.dir / self.j["a2l"],
+        for f in [self.path, *helper_files(self.model_path), self.dir / self.j["a2l"],
                   *([self.dir / self.j["start"]] if self.j.get("start") else [])]:
             h.update(hashlib.sha256(Path(f).read_bytes()).digest())
         for files in (self.fit_files, self.check_files):
@@ -1501,6 +1529,8 @@ def other_starts(job, batch, best, begin, log):
             for k, index in enumerate(np.ndindex(begin[name].shape)):
                 if (name, index) not in best["moving"] and seen[name][0][k] >= MIN_CELL_SAMPLES:
                     groups.setdefault(name, []).append(index)
+    if groups and log:
+        log(f"  trying other start values for {', '.join(groups)}, which {'have' if len(groups) > 1 else 'has'} no effect; this can take most of the time")
     for name, cells in groups.items():
         for factor in (0.8, 0.6, 0.4, 1.25, 1.6, 2.5):
             trial = {n: v.copy() for n, v in begin.items()}
@@ -1557,7 +1587,7 @@ def _fit_part(args):
     for name, cells in kept.items():  # a kept cell stays exactly as it was
         for index in map(tuple, cells):
             values[name][index] = v = job.tables[name]["values"][index]
-            if not leave_out and not job.a2l[name].lower <= v <= job.a2l[name].upper:
+            if not leave_out and not job.a2l[name].widest[0] <= v <= job.a2l[name].widest[1]:
                 raise JobError(f"{name}, cell {list(index)}: too little data to fit it, and its start value {v:g} is outside the A2L limits")
     tables = job.with_values(values)
     if leave_out:
@@ -1611,11 +1641,16 @@ def weak_ranges(parts, predicted, job):
         low, high = u.min(), u.max()
         if not low < high:
             continue
-        edges = np.linspace(low, high, 6)
-        k = np.clip(np.searchsorted(edges, u, "right") - 1, 0, 4)
-        for b in range(5):
+        states = np.unique(u)
+        if len(states) <= 20:  # a gear or a switch has nothing between its states
+            low = high = states
+        else:
+            edges = np.linspace(low, high, 6)
+            low, high = edges[:-1], edges[1:]
+        k = np.searchsorted(low, u, "right") - 1
+        for b in range(len(low)):
             share = float(np.mean(k == b))
-            row = {"signal": signal, "from": float(edges[b]), "to": float(edges[b + 1]), "share": share, "rmse": {}}
+            row = {"signal": signal, "from": float(low[b]), "to": float(high[b]), "share": share, "rmse": {}}
             if share > 0:
                 for o, s in job["compare"].items():
                     e = np.concatenate([predicted[p["name"]][o] - p["m"][o] for p in parts])[k == b]
@@ -1866,7 +1901,7 @@ def report(job, r, dcm):
         size = np.asarray(r["values"][name]["flag"], object).size
         weak += [f"- `{name}`: {f'{n} of {size} cells ' if size > 1 else ''}{words[flag]}" for flag, n in c.items()]
     for w in r["weak_ranges"]:
-        span = f"{w['signal']} {w['from']:.4g} to {w['to']:.4g}"
+        span = f"{w['signal']} {w['from']:.4g}" + (f" to {w['to']:.4g}" if w["to"] > w["from"] else "")
         if w["share"] < 0.01:
             weak.append(f"- {span}: " + (f"only {percent(w['share'])} of the data" if w["share"] else "no data"))
         weak += [f"- {span}: {o} RMSE {e:.3g} {compare[o]['unit']}, above the tolerance of {compare[o]['tolerance']:g}" for o, e in w["rmse"].items()]
