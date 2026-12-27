@@ -357,6 +357,8 @@ def read_csv(path, channels, job):
         if any(cell.strip() for cell in cells[len(names):]):
             raise JobError(f"{path}, row {line(k)}: more cells than the header has names; are there decimal commas in a comma-separated file?")
 
+    if not rows[skipped:]:
+        raise JobError(f"{path}: it has a header but no samples; take it out of the recordings")
     columns = [names.index(c) for c in [time, *channels]]
     unsure = False
     if decimal_comma:  # 1,200 may be a thousand too. One number that can only have a decimal comma settles it for the file
@@ -1689,12 +1691,12 @@ def found_since(job, batch, begin, best, trying):
     return begin
 
 
-def rounded_together(job, batch, values, free):
+def rounded_together(job, batch, values, free, integers):
     """Values stored as integers rounded one after the other, the one where it matters most first, while the others make up
     for it: a gain that ends at 1.22 instead of 1.229 needs another offset."""
     old = job.with_values(values)
     p, (_, lower, upper) = np.array([values[n][i] for n, i in free]), job.start_vector(free)
-    whole = np.array([job.a2l[n].data_type in INT_RANGE for n, _ in free])
+    whole = np.array([cell in integers for cell in free])
     store = lambda k, v: float(job.a2l[free[k][0]].stored(v, lower[k], upper[k]))
     H, _, _ = batch.normal(old, free, p, lower, upper)
     H = H + np.diag(1e-9 * np.diag(H) + 1e-300)
@@ -1711,7 +1713,7 @@ def rounded_together(job, batch, values, free):
             p[rest] = np.clip(p[rest] - np.linalg.lstsq(H[np.ix_(rest, rest)], H[rest, k] * change, rcond=1e-12)[0], lower[rest], upper[rest])
     now = {n: v.copy() for n, v in values.items()}
     for k, (n, i) in enumerate(free):
-        now[n][i] = store(k, p[k])
+        now[n][i] = store(k, p[k]) if whole[k] else p[k]
     return now
 
 
@@ -1733,14 +1735,18 @@ def nearby(job, batch, values, whole, beside):
     return values
 
 
-def rounded(job, batch, exact, values, free):
+def rounded(job, batch, exact, free, helpers):
     """Values stored as integers: the raw value beside the nearest one, where the error is smaller. A counter that has to
-    reach 15 is found anywhere above 14, and 14.3 would become 14. Also returns {cell: its raw step} and the cells that the
+    reach 15 is found anywhere above 14, and 14.3 would become 14. The `helpers`, table cells with too little data, move along
+    as in the fit: at their old value they would bend the others. Also returns {cell: its raw step} and the cells that the
     model counts in whole steps."""
     whole = [(n, i) for n, i in free if job.a2l[n].data_type in INT_RANGE]
+    values = {n: v.copy() for n, v in exact.items()}
+    for n, i in free:
+        values[n][i] = float(job.a2l[n].stored(values[n][i], *job.limits[n]))
     if not whole:
         return values, {}, set()
-    others = [cell for cell in free if cell not in whole]
+    moving, others = free + helpers, [cell for cell in free if cell not in whole] + helpers
     error = lambda v: float(batch.errors(Cal(job.with_values(v)))[0])
 
     def beside(values, n, i, by):
@@ -1758,11 +1764,11 @@ def rounded(job, batch, exact, values, free):
             return values
         new = {n: v.copy() for n, v in values.items()}
         for (n, i), v, low, high in zip(others, p, lower, upper):
-            new[n][i] = float(job.a2l[n].stored(v, low, high))
+            new[n][i] = v if (n, i) in helpers else float(job.a2l[n].stored(v, low, high))
         return new if error(new) < error(values) else values
 
     found = []
-    for begin in (lambda: values, lambda: rounded_together(job, batch, exact, free)):
+    for begin in (lambda: values, lambda: rounded_together(job, batch, exact, moving, set(whole))):
         try:
             values = {n: v.copy() for n, v in begin().items()}
         except (JobError, np.linalg.LinAlgError):
@@ -1798,16 +1804,14 @@ def _fit_part(args):
     if not free and not leave_out:
         raise JobError(f"no cell of the tables to fit changes an output in {MIN_CELL_SAMPLES} samples or more, from at least {MIN_CELL_RECORDINGS} recordings; a cell that only one recording reaches is not fitted")
     kept = {n: [list(i) for i in np.ndindex(v.shape) if (n, i) not in set(free)] for n, v in values.items()}
-    exact = values
-    values = {n: job.a2l[n].stored(v, *job.limits[n]) for n, v in values.items()}
+    exact, helpers = values, [cell for cell in best["moving"] if cell not in set(free)] if best else []
+    values, raw_steps, counted = rounded(job, batch, exact, free, helpers)
+    before, after = (float(np.sqrt(batch.errors(Cal(job.with_values(v)))[0] / batch.compared)) for v in (exact, values))
     for name, cells in kept.items():  # a kept cell stays exactly as it was
         for index in map(tuple, cells):
             values[name][index] = v = job.tables[name]["values"][index]
             if not leave_out and not job.a2l[name].widest[0] <= v <= job.a2l[name].widest[1]:
                 raise JobError(f"{name}, cell {list(index)}: too little data to fit it, and its start value {v:g} is outside the A2L limits")
-    exact = {n: np.where(np.isin(np.arange(v.size).reshape(v.shape), [np.ravel_multi_index(i, v.shape) for m, i in free if m == n]), exact[n], v)
-             for n, v in values.items()}  # not rounded, but with the start values of the kept cells
-    values, raw_steps, counted = rounded(job, batch, exact, values, free)
     if best:
         best["no_effect"] -= counted
         best["jumps"] |= counted
@@ -1816,7 +1820,6 @@ def _fit_part(args):
         rest = Batch([q for q in _worker["parts"] if q["file"] in leave_out], model, job.j)
         return {"values": values, "predicted": rest.predict(Cal(tables)), "free": [cell for cell in free if cell not in best["no_effect"]]}
     predicted = batch.predict(Cal(tables))
-    before, after = (float(np.sqrt(batch.errors(Cal(job.with_values(v)))[0] / batch.compared)) for v in (exact, values))
     moving, lower, upper = best["moving"], best["lower"], best["upper"]
     batch.jumpy = frozenset(best["jumps"])
     sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])

@@ -1350,6 +1350,26 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(cal["T3"].tolist(), [[1], [2]])
         self.assertEqual((cal["T4"].tolist(), len(cal.v)), ([[1], [1]], 2))
 
+    def test_a_kept_cell_does_not_bend_its_neighbour_through_an_integer(self):
+        axis, truth = [0, 10, 20, 30, 40], [100, 110, 120, 130, 140]
+
+        def make(k):
+            x = self.random.uniform(0, 40 if k == 0 else 20, 400)
+            n = self.random.uniform(-10, 10, 400)
+            return dict(time=np.arange(400.0), x=x, n=n, z=np.interp(x, axis, truth) + 15 * n + self.random.normal(0, 0.2, 400))
+        v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) + cal["C_LIMIT"] * u["n"]}', make, [{"name": "C_CURVE", "x": axis, "start": [100, 110, 120, 180, 200]}, {"name": "C_LIMIT", "start": 5}],
+                           {"z": {"channel": "z", "tolerance": 5}}, ("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"))
+        self.assertEqual(v["C_CURVE"]["flag"][3:], ["kept", "kept"])
+        self.assertEqual(v["C_CURVE"]["value"][3:], [180, 200])
+        np.testing.assert_allclose(v["C_CURVE"]["value"][:3], truth[:3], atol=0.2)
+        self.assertEqual(v["C_LIMIT"]["value"], [15])
+
+    def test_a_csv_without_samples_is_named(self):
+        for text in ("time;a\n", "time;a\ns;K\n"):
+            (self.dir / "d.csv").write_text(text)
+            with self.assertRaisesRegex(calfit.JobError, "a header but no samples"):
+                calfit.read_csv(self.dir / "d.csv", ["a"], {})
+
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
         with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):
