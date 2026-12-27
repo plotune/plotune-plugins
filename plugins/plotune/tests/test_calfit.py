@@ -1263,6 +1263,7 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         report = (self.dir / "calibration" / "report.md").read_text(encoding="utf-8")
         self.assertIn("n: the held-out recordings have 3, which no recording of the fit has", report)
+        self.assertIn("Of n only 1, 2, 4, 5 were recorded.", report)
 
     def test_a_table_read_only_in_start_is_fitted(self):
         for k in range(9):
@@ -1287,6 +1288,32 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": cal["C_C"] * np.sqrt(u["x"] - cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 0}], {"z": {"channel": "z", "tolerance": 1}})
         self.assertAlmostEqual(v["C_C"]["value"][0], 5, delta=0.05)
         self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 2, delta=0.05)
+
+    def test_a_recording_shorter_than_ten_steps_is_named(self):
+        self.csv("s.csv", time=np.arange(8.0), a=np.arange(8.0), m=np.arange(8.0))
+        job = {"step_s": 1.0, "signals": {"a": {"channel": "a"}}, "compare": {"m": {"channel": "m", "tolerance": 1}}}
+        with self.assertRaisesRegex(calfit.JobError, "only 8 steps of 1 s long"):
+            calfit.load_recording(self.dir / "s.csv", job)
+
+    def test_a_value_beside_its_limit_has_its_own_plus_minus(self):
+        def make(k):
+            x = self.random.uniform(5, 15, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=3 * x + 0.04 + self.random.normal(0, 1, 400))
+        for start in (0, 2):
+            v = self.limit_job('{"z": cal["C_C"] * u["x"] + cal["C_LIMIT"]}', make, [{"name": "C_C", "start": 2, "max": 3, "min": 2.999}, {"name": "C_LIMIT", "start": start}],
+                               {"z": {"channel": "z", "tolerance": 3}})
+            self.assertLess(v["C_LIMIT"]["value"][0], 0.3)
+            self.assertLess(v["C_LIMIT"]["plus_minus"][0], 0.5)
+
+    def test_the_second_of_two_limits_far_away_is_found(self):
+        def make(k):
+            x = np.clip(np.cumsum(self.random.normal(0, 6, 700)) % 160, 0, 80)
+            return dict(time=np.arange(700.0), x=x, n=x, z=np.clip(150 - 2.66 * x, 40, 137) + self.random.normal(0, 0.2, 700))
+        v = self.limit_job('{"z": np.clip(cal["C_BYTE"] * -0.1 * u["x"] + cal["C_C"], cal["C_LIMIT"], 1000 * cal["C_R"])}', make,
+                           [{"name": "C_BYTE", "start": 10}, {"name": "C_C", "start": 100}, {"name": "C_LIMIT", "start": 0}, {"name": "C_R", "start": 0.4}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertAlmostEqual(v["C_BYTE"]["value"][0], 26.5, delta=0.6)
+        self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 40, delta=0.2)
+        self.assertAlmostEqual(v["C_R"]["value"][0], 0.137, delta=0.0011)
 
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")

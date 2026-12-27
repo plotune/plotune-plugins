@@ -621,6 +621,8 @@ def load_recording(path, job):
             parts.append({"name": part, "file": name, "t": grid[i:stop],
                           "u": {k: v[i:stop] for k, v in u.items()}, "m": {k: v[i:stop] for k, v in m.items()}})
     if not parts:
+        if len(grid) < 10:
+            raise JobError(f"{path}: only {len(grid)} steps of {step:g} s long, a fit needs 10; is its time in seconds, and is step_s right?")
         gone, rare = max((float(np.mean(np.isnan(v))), signals[k]["channel"]) for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items())
         raise JobError(f"{path}: no stretch of 10 steps where all signals are present; {rare} is missing most, in {100 * gone:.0f}% of the time. "
                        "If it is logged only once or on change, give it \"hold\": true; a larger max_gap_s bridges pauses between samples")
@@ -1554,17 +1556,18 @@ def solve(job, batch, begin, log):
             break
         free = free + gained
         helpers = [cell for cell in more if cell not in free]
-    p, flat = bounds(batch, job.tables, moving, p, lower, upper, np.clip(old(moving), lower, upper))
+    p, flat, beside = bounds(batch, job.tables, moving, p, lower, upper, np.clip(old(moving), lower, upper))
     for (name, index), v in zip(moving, p):
         values[name][index] = v
     mark = lambda mask: {cell for cell, yes in zip(moving, mask) if yes}
-    return {"free": free, "moving": moving, "p": p, "pull": pull, "lower": lower, "upper": upper, "values": values, "flat": flat, "no_effect": mark(idle),
+    return {"free": free, "moving": moving, "p": p, "pull": pull, "lower": lower, "upper": upper, "values": values, "flat": flat, "beside": beside, "no_effect": mark(idle),
             "jumps": mark(jumpy & ~flat), "ended": ended, "unstable": bool(gained or lost), "errors": batch.errors(Cal(job.with_values(values)), True)}
 
 
 def bounds(batch, tables, free, p, lower, upper, old):
     """The values that the data only bounds, such as a table cell behind a limit: a quarter more or less changes nothing.
-    One of those goes back to its start value where the data allows that."""
+    One of those goes back to its start value where the data allows that. Also returns the masks of them, and how uncertain a
+    value next to a limit is at least: the data may allow everything up to there."""
     size = quarter = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
     H, _, now = batch.normal(tables, free, p, lower, upper)
     with np.errstate(divide="ignore"):  # a quarter of a value near 0 is nothing: at least what the slope says must show
@@ -1573,8 +1576,10 @@ def bounds(batch, tables, free, p, lower, upper, old):
     tries = np.clip(np.concatenate([p[None], p + np.diag(size), p - np.diag(size)]), lower, upper)
     errors = batch.errors(Cal(tables, free, tries))
     slack = 9 * errors[0] / batch.compared
-    room = np.abs(tries[1:] - p).max(1) > 0.5 * np.tile(quarter, 2)
-    flat = (room & (errors[1:] <= errors[0] + slack)).reshape(2, -1).any(0)
+    moved = np.abs(tries[1:] - p).max(1).reshape(2, -1)
+    room, whole, same = moved > 0.5 * quarter, moved > 0.999 * size, (errors[1:] <= errors[0] + slack).reshape(2, -1)
+    flat = (room & whole & same).any(0) | (room.any(0) & same.all(0))  # a step cut short by a limit says nothing about the other side
+    beside = np.where(same & ~whole, moved / 2, 0).max(0)
     p, now = p.copy(), errors[0]
     for k in np.flatnonzero(flat & (p != old)):
         q = p.copy()
@@ -1582,7 +1587,7 @@ def bounds(batch, tables, free, p, lower, upper, old):
         error = float(batch.errors(Cal(tables, free, q[None]))[0])
         if error <= min(now + slack, errors[0] * (1 + 1e-3) + slack):
             p, now = q, error
-    return p, flat
+    return p, flat, beside
 
 
 def other_starts(job, batch, best, begin, log):
@@ -1602,7 +1607,11 @@ def other_starts(job, batch, best, begin, log):
                     groups.setdefault(name, []).append(index)
     if groups and log:
         log(f"  trying other start values for {', '.join(groups)}, which {'have' if len(groups) > 1 else 'has'} no effect; this can take most of the time")
-    for name, cells in groups.items():
+    first, waiting, failed = begin, list(groups), []
+    while waiting:
+        name = waiting.pop(0)
+        cells = groups[name]
+        begin = found_since(job, batch, first, best, name)
         least, most = job.limits[name]
         now = np.array([begin[name][index] for index in cells])
         ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
@@ -1642,8 +1651,25 @@ def other_starts(job, batch, best, begin, log):
                 continue
             if found and clear(found["errors"], best["errors"]):
                 best = found
+                waiting, failed = waiting + failed, []  # one limit may be the reason why another was not found
                 break
+        else:
+            failed.append(name)
     return best
+
+
+def found_since(job, batch, begin, best, trying):
+    """The start values, but what did nothing there and has been found since, such as the lower of two limits, stays found."""
+    single = [(n, i) for n, i in best["free"] if n != trying and job.a2l[n].kind in ("VALUE", "VAL_BLK") and (n, i) not in best["no_effect"]]
+    if not single:
+        return begin
+    _, lower, upper = job.start_vector(single)
+    off, _ = batch.jumps(job.with_values(begin), single, np.clip([begin[n][i] for n, i in single], lower, upper), lower, upper)
+    begin = {n: v.copy() for n, v in begin.items()}
+    for (n, i), yes in zip(single, off):
+        if yes:
+            begin[n][i] = best["values"][n][i]
+    return begin
 
 
 def rounded_together(job, batch, values, free):
@@ -1777,7 +1803,7 @@ def _fit_part(args):
     moving, lower, upper = best["moving"], best["lower"], best["upper"]
     batch.jumpy = frozenset(best["jumps"])
     sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])
-    sigma = np.where(best["flat"], upper - lower, sigma)
+    sigma = np.where(best["flat"], upper - lower, np.maximum(sigma, best["beside"]))
     twice = dict(zip(moving, 2 * sigma))
     return {"values": values, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
             "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
@@ -2026,7 +2052,7 @@ def command_check(args):
             curve = curve[:-4] + "_.csv"
         result["curves"].append(curve)
         np.savetxt(folder / curve, np.stack(list(columns.values()), 1), delimiter=",",
-                   header=",".join(columns), comments="", encoding="utf-8", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
+                   header=",".join('"' + c.replace('"', '""') + '"' if set(c) & set(',"') else c for c in columns), comments="", encoding="utf-8", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
     (job.out / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     (job.out / "report.md").write_text(report(job, result, name), encoding="utf-8")
     write_dcm(job.out / name, items, job.epk, comments)
@@ -2098,7 +2124,8 @@ def report(job, r, dcm):
     weak += [f"- {s}: the held-out recordings have {', '.join(f'{v:.10g}' for v in new[:5])}{', …' if len(new) > 5 else ''}, which no recording of the fit has" for s, new in r["new_states"].items()]
     lines += weak or ["No weak spot found in the ranges the recordings cover."]
     lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
-              + ", ".join(f"{s} {a:.6g} to {b:.6g}" for s, (a, b) in r["range"].items()) + ".", ""]
+              + ", ".join(f"{s} {a:.6g} to {b:.6g}" for s, (a, b) in r["range"].items()) + "."
+              + "".join(f" Of {s} only {', '.join(f'{v:.10g}' for v in seen)} were recorded." for s, seen in r["states"].items() if 1 < len(seen) <= seen[-1] - seen[0]), ""]
     lines += [f"- {n}" for n in r["notes"]]
     lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step, and for one that makes up for the rounding of another at least that shift; rounding alone does not mark it as not settled.", ""]
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
