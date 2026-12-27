@@ -1687,7 +1687,7 @@ def other_starts(job, batch, best, begin, log):
     while waiting:
         name = waiting.pop(0)
         cells = groups[name]
-        begin = found_since(job, batch, first, best, name)
+        begin = found_since(job, batch, first, best, {(name, index) for index in cells})
         least, most = job.limits[name]
         ways = other_values(batch, begin[name], cells, least, most)
         whole = list(np.ndindex(begin[name].shape))
@@ -1752,7 +1752,7 @@ def other_values(batch, table, cells, least, most):
 
 def found_since(job, batch, begin, best, trying):
     """The start values, but what did nothing there and has been found since, such as the lower of two limits, stays found."""
-    single = [(n, i) for n, i in best["free"] if n != trying and job.a2l[n].kind in ("VALUE", "VAL_BLK") and (n, i) not in best["no_effect"]]
+    single = [(n, i) for n, i in best["free"] if (n, i) not in trying and job.a2l[n].kind in ("VALUE", "VAL_BLK") and (n, i) not in best["no_effect"]]
     if not single:
         return begin
     _, lower, upper = job.start_vector(single)

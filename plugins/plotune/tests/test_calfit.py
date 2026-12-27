@@ -1316,6 +1316,18 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 40, delta=0.2)
         self.assertAlmostEqual(v["C_R"]["value"][0], 0.137, delta=0.0011)
 
+    def test_two_far_limits_in_one_block_are_found(self):
+        for seed in range(4):
+            self.random = np.random.default_rng(seed)
+            def make(k):
+                x = np.interp(np.arange(800), np.arange(0, 840, 40), self.random.uniform(-100, 100, 21))
+                return dict(time=np.arange(800.0), x=x, n=x, z=np.clip(0.8 * x + 3, -35, 50) + self.random.normal(0, 0.5, 800))
+            v = self.limit_job('{"z": np.clip(0.1 * cal["C_C"] * u["x"] + cal["C_BYTE"], cal.block("C_LIMIT", 0), cal.block("C_LIMIT", 1))}', make,
+                               [{"name": "C_LIMIT", "start": [-300, 300]}, {"name": "C_C", "start": 4}, {"name": "C_BYTE", "start": 0.5}], {"z": {"channel": "z", "tolerance": 2}},
+                               a2l=("VALUE 0x10 RL_F 0 CM_ID 0 3 READ_ONLY", "VAL_BLK 0x10 RL_F 0 CM_ID -300 300 NUMBER 2"))
+            np.testing.assert_allclose(v["C_LIMIT"]["value"], [-35, 50], atol=0.5)
+            self.assertAlmostEqual(v["C_C"]["value"][0], 8, delta=0.05)
+
     def test_an_output_that_ends_early_does_not_spoil_the_recording(self):
         t = np.arange(600.0)
         self.csv("e.csv", time=t, a=np.sin(t), m=np.cos(t), k=np.where(t < 250, t, np.nan))
