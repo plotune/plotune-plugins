@@ -926,6 +926,16 @@ class Batch:
         total = np.where(np.isfinite(total), total, np.inf)
         return total if each else total.sum(0)
 
+    def lasting(self, cal):
+        """How many samples in a row say the same about the error: 1 for noise that is new in every sample."""
+        sums, squares = np.zeros((len(self.outputs), 4 * self.owner[1])), 0.0
+        for y, m, at in self.run(cal):
+            r = np.nan_to_num((y[:, 0] - m) / self.tolerance[:, None])
+            squares += float((r * r).sum())
+            for total, one in zip(sums, r):
+                np.add.at(total, self.block(at, m.shape[1]), one)
+        return max(1.0, float((sums ** 2).sum()) / max(squares, 1e-300))
+
     def influence(self, tables, cells, step):
         """[cell, recording]: in how many samples a cell changes a measured output or, with a memory, the next state.
 
@@ -1613,6 +1623,15 @@ def bounds(batch, tables, free, p, lower, upper, old):
     moved = np.abs(tries[1:] - p).max(1).reshape(2, -1)
     room, whole, same = moved > 0.5 * quarter, moved > 0.999 * size, (errors[1:] <= errors[0] + slack).reshape(2, -1)
     flat = (room & whole & same).any(0) | (room.any(0) & same.all(0))  # a step cut short by a limit says nothing about the other side
+    # A limit that is never reached costs the same from some point up to its end. Errors that last for seconds say less than
+    # as many separate ones, so there a larger rise can be chance.
+    rise = errors[1:].reshape(2, -1) - errors[0]
+    side, k = np.nonzero(whole & ~flat & (rise > slack) & (rise < 0.05 * errors[0]))
+    if len(k):
+        ends = np.repeat(p[None], len(k), 0)
+        ends[np.arange(len(k)), k] = np.where(side == 0, upper[k], lower[k])
+        level = np.abs(batch.errors(Cal(tables, free, ends)) - errors[0] - rise[side, k]) <= 1e-9 * errors[0]
+        flat[k[level & (rise[side, k] <= slack * batch.lasting(Cal(tables, free, p[None])))]] = True
     beside = np.where(same & ~whole, moved / 2, 0).max(0)
     p, now = p.copy(), errors[0]
     for k in np.flatnonzero(flat & (p != old)):

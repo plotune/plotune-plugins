@@ -1427,6 +1427,18 @@ class CalfitTest(unittest.TestCase):
             np.testing.assert_allclose([*v["C_CURVE"]["value"][:2], v["C_LIMIT"]["value"][0]], [50, 200, 220], atol=1)
             self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
 
+    def test_a_cell_above_a_limit_is_marked_although_the_error_lasts(self):
+        def make(k):
+            x, n = (np.interp(np.arange(1500), np.arange(0, 1600, 40), self.random.uniform(low, high, 40)) for low, high in ((0, 130), (80, 140)))
+            error = np.zeros(1500)
+            for i in range(1, 1500):
+                error[i] = 0.98 * error[i - 1] + self.random.normal(0, 0.2)
+            return dict(time=np.arange(1500.0), x=x, n=n, z=np.minimum(np.minimum(x, 85), np.interp(n, [80, 100, 120, 140], [120, 90, 40, 10])) + error)
+        for _ in range(12):
+            v = self.limit_job('{"z": np.minimum(np.minimum(u["x"], cal["C_LIMIT"]), cal.curve("C_CURVE", u["n"]))}', make,
+                               [{"name": "C_LIMIT", "start": 70}, {"name": "C_CURVE", "x": [80, 100, 120, 140], "start": 60}], {"z": {"channel": "z", "tolerance": 3}}, curve="0 400")["C_CURVE"]
+            self.assertTrue(v["flag"][0] or abs(v["value"][0] - 120) < 10, v)
+
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
         with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):
