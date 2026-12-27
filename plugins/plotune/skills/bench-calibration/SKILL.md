@@ -46,7 +46,7 @@ Do not guess 4 or 5 silently. State what you assumed.
 | Mark | Meaning | What to do |
 |---|---|---|
 | kept | Less data than 20 samples right at this point, or only one recording, depends on this table cell: nobody drove there twice, or it is a limit that has no effect where it starts. It has its start value | Record that operating point in two recordings, or accept the old value. Look for a jump next to fitted cells |
-| not settled | ± is more than a quarter of the value: other recordings give a clearly different one, two values trade off against each other, or the data only says that it is at least (or at most) this | Do not read it as a physical constant. Fix one of the two at a known value |
+| not settled | ± is more than a quarter of the value or half of its limits: other recordings give a clearly different one, two values trade off against each other, or the data only says that it is at least (or at most) this | Do not read it as a physical constant. Fix one of the two at a known value |
 | not cross-checked | Too little data is left for this value once some recordings are left out, so nothing confirms it | Record that operating point again |
 | not smooth | The model switches or rounds with this value (a threshold in `numpy.where`, `numpy.round`). The search can stop at a wrong place, and its ± is too small | Leave rounding out of the model. For a threshold, try several start values and compare the cross-validated errors |
 | no effect | No output reacts to this value where it stands: a limit that is never reached, a threshold outside the data. Other values may have taken over its part | Record a point that reaches it, or try other start values |
@@ -56,7 +56,7 @@ Do not guess 4 or 5 silently. State what you assumed.
 - "Accepted" only means better than the start values, inside the tolerance at least half the time and inside every `max_error`. Pass on the rest of that line too: the share inside the tolerance and any output that got worse.
 - Give the mean **and** the worst error, with the recording and the time where it happened. A good mean can hide one bad moment.
 - Values say nothing about operating points outside the recorded ranges listed in the report.
-- `check/*.csv` has measured, fitted and start-value curves for each held-out recording. The user can open them in Plotune Bridge Web (https://bridge.plotune.net) or the desktop application.
+- `check/*.csv` has measured, fitted and start-value curves for each held-out recording. The user can open them in Plotune Bridge Web (https://bridge.plotune.net) or the desktop application. An output logged more rarely than `step_s` has gaps between its samples there, so its measured curve shows no line; its errors are in the report.
 
 ## Rules
 

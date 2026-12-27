@@ -719,6 +719,28 @@ class CalfitTest(unittest.TestCase):
             self.assertLess(self.result()["fit"]["z"]["mse"], 0.03)
             self.assertIn("Rounding to the integer steps", " ".join(self.result()["notes"]))
 
+    def test_a_value_that_makes_up_for_rounding_says_so(self):
+        text = A2L.replace("C_LOCKED", "C_LIMIT").replace("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_COARSE 0 5")
+        (self.dir / "ecu.a2l").write_text(text.replace("  /begin RECORD_LAYOUT", '  /begin COMPU_METHOD CM_COARSE "" LINEAR "%6.2" "" COEFFS_LINEAR 0.05 0 /end COMPU_METHOD\n  /begin RECORD_LAYOUT', 1), encoding="utf-8")
+        for k in range(7):
+            x = self.random.uniform(60, 100, 1000)
+            self.csv(f"r{k}.csv", time=np.arange(1000.0), x=x, z=1.222 * x + 3 + self.random.normal(0, 0.1, 1000))
+        job = self.job("def predict(u, cal):\n    return {'z': cal['C_LIMIT'] * u['x'] + cal['C_C']}\n", step_s=1.0, signals={"x": "x"}, check="r6.csv",
+                       compare={"z": {"channel": "z", "tolerance": 2}}, fit=[{"name": "C_LIMIT", "start": 1}, {"name": "C_C", "start": 5}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        v = self.result()["values"]["C_C"]
+        self.assertGreater(v["plus_minus"][0], 1.5)
+        self.assertEqual(v["flag"], ["unsettled"])
+
+    def test_a_tight_limit_holds_what_trades_off_with_it(self):
+        def make(k):
+            x = self.random.uniform(0, 30, 1000)
+            return dict(time=np.arange(1000.0), x=x, n=x, z=6 * x + self.random.normal(0, 0.2, 1000))
+        v = self.limit_job('{"z": cal["C_LIMIT"] * cal["C_C"] * u["x"]}', make, [{"name": "C_LIMIT", "start": 1}, {"name": "C_C", "start": 2, "min": 1.999, "max": 2.001}],
+                           {"z": {"channel": "z", "tolerance": 1}})
+        self.assertEqual(v["C_LIMIT"]["flag"], [""])
+        self.assertLess(v["C_LIMIT"]["plus_minus"][0], 0.05)
+
     def test_a_narrow_valley_is_followed_to_its_end(self):
         def make(k):
             x, n = self.random.uniform(1, 30, 3000), self.random.uniform(0, 1, 3000)

@@ -1382,7 +1382,14 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     if seen.any() and not sure.all():
         moves = np.where(np.abs(direction) > 1e-8, np.abs(direction), 0)[seen][:, ~sure] / (scale * np.abs(p))[seen, None]
         free_to_move[seen] |= (moves > 0.05 * np.maximum(moves.max(0), 1e-300)).any(1)
-    return np.where(free_to_move, upper - lower, sigma), no_slope
+    room = upper - lower
+    if (~sure).sum() == 1:  # along the only such direction, one tight limit holds all the values that move with it
+        way = np.where(free_to_move, direction[:, ~sure][:, 0] / scale, 0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ends = np.sort(np.stack([(lower - p) / way, (upper - p) / way])[:, way != 0], 0)
+        if ends.size:
+            room = np.minimum(room, np.abs(way) * (ends[1].min() - ends[0].max()) + sigma)
+    return np.where(free_to_move, room, sigma), no_slope
 
 
 def coverage(batch, tables):
@@ -1626,8 +1633,7 @@ def rounded(job, batch, exact, values, free):
         return values, {}, set()
     values = {n: v.copy() for n, v in values.items()}
     try:
-        together = rounded_together(job, batch, {n: np.where(np.isin(np.arange(v.size).reshape(v.shape), [np.ravel_multi_index(i, v.shape) for m, i in free if m == n]), exact[n], v)
-                                                 for n, v in values.items()}, free)
+        together = rounded_together(job, batch, exact, free)
         error = lambda v: float(batch.errors(Cal(job.with_values(v)))[0])
         if error(together) < error(values):
             values = together
@@ -1682,6 +1688,8 @@ def _fit_part(args):
             values[name][index] = v = job.tables[name]["values"][index]
             if not leave_out and not job.a2l[name].widest[0] <= v <= job.a2l[name].widest[1]:
                 raise JobError(f"{name}, cell {list(index)}: too little data to fit it, and its start value {v:g} is outside the A2L limits")
+    exact = {n: np.where(np.isin(np.arange(v.size).reshape(v.shape), [np.ravel_multi_index(i, v.shape) for m, i in free if m == n]), exact[n], v)
+             for n, v in values.items()}  # not rounded, but with the start values of the kept cells
     values, raw_steps, counted = rounded(job, batch, exact, values, free)
     if best:
         best["no_effect"] -= counted
@@ -1698,7 +1706,8 @@ def _fit_part(args):
     sigma = np.where(best["flat"], upper - lower, sigma)
     return {"values": values, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
             "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
-            "rounding": {cell: h if cell in counted else h / 2 for cell, h in raw_steps.items()}}
+            "shift": {(n, i): abs(values[n][i] - exact[n][i]) if (n, i) not in raw_steps or abs(values[n][i] - exact[n][i]) > raw_steps[n, i] else 0 for n, i in free},
+            "rounding": {(n, i): raw_steps.get((n, i), 0) * (1 if (n, i) in counted else 0.5) for n, i in free}}
 
 
 # ───────────── scores ─────────────
@@ -1824,7 +1833,7 @@ def command_fit(args):
                 continue
             crossed_in = [p for p in parts if (name, index) in p["free"]]
             spread = [abs(p["values"][name][index] - v[index]) for p in crossed_in]
-            moves[index] = min(max([2 * sigma[(name, index)], *spread]), upper - lower)
+            moves[index] = min(max([2 * sigma[(name, index)], whole["shift"][name, index], *spread]), upper - lower)
             if len(crossed_in) < len(parts):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):
@@ -1995,7 +2004,7 @@ def report(job, r, dcm):
         lines.append(row(p["name"], duration(p['seconds']), *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
-    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
+    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
              "not smooth": "not smooth: the model switches or rounds here, so the search may have stopped at a wrong value and ± is too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
@@ -2011,7 +2020,7 @@ def report(job, r, dcm):
     lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
               + ", ".join(f"{s} {a:.4g} to {b:.4g}" for s, (a, b) in r["range"].items()) + ".", ""]
     lines += [f"- {n}" for n in r["notes"]]
-    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step.", ""]
+    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step, and for one that makes up for the rounding of another at least that shift.", ""]
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
     if singles:
         lines += [row("Characteristic", "Start", "Fitted", "±", "Unit", ""), row(*["---"] * 6)]
