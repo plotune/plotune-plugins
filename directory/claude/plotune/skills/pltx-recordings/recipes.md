@@ -1,6 +1,6 @@
 # PLTX recipes
 
-Python, for `pltxfile` 0.4.0. Each one refuses to replace an existing output file.
+Python, for `pltxfile` 0.5.0. Each one refuses to replace an existing output file.
 
 ## Record signals
 
