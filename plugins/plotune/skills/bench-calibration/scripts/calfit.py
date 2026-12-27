@@ -997,9 +997,10 @@ class Batch:
         Ten times the step changes the most affected sample ten times as much, unless samples jump."""
         size = np.minimum(0.01 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0)), 0.1 * (upper - lower))
         size = np.where(p + size > upper, -size, size)
+        other = np.where((p - size < lower) | (p - size > upper), 0, -size)  # what it would do outside its limits does not matter
         every = np.arange(len(p))
         with np.errstate(divide="ignore", invalid="ignore"):
-            back, *effect = self._effect(tables, free, p, np.tile(every, 4), np.concatenate([-size, size, size / 10, size / 100])).reshape(4, -1)
+            back, *effect = self._effect(tables, free, p, np.tile(every, 4), np.concatenate([other, size, size / 10, size / 100])).reshape(4, -1)
             ratios = np.array([effect[0] / effect[1], effect[1] / effect[2]])
             jumpy = (effect[0] > 1e-9) & ((ratios < 3) | (ratios > 30)).any(0)
         return (back == 0) & (effect[0] == 0), jumpy
@@ -1031,10 +1032,15 @@ class Batch:
         of 1e5 Pa the effect of a tiny step is lost in rounding, and the value would look as if it did nothing."""
         h = 1e-5 * np.maximum(np.abs(p), 1e-3 * np.minimum(upper - lower, 1.0))  # not from the limits: they can be absurdly wide
         usual = h.copy()
-        signed = lambda h, k: np.where(p[k] + h > upper[k], -h, h)
+        down = p + h > upper
+        signed = lambda h, k: np.where(down[k], -h, h)
         every = np.arange(len(p))
         first = self._effect(tables, free, p, every, signed(h, every))
         unseen, lost = every[first < 1e-9], every[~np.isfinite(first)]
+        other = unseen[~down[unseen] & (p - h >= lower)[unseen]]
+        if len(other):  # of two equal values in a minimum neither does anything upwards, both do downwards
+            other = other[self._effect(tables, free, p, other, -h[other]) >= 1e-9]
+            down[other], unseen = True, np.setdiff1d(unseen, other)
         if len(unseen):
             wider = np.minimum(h[unseen] * 100.0 ** np.arange(1, 11)[:, None], np.maximum(h[unseen], 0.01 * (upper - lower)[unseen]))
             effect = self._effect(tables, free, p, np.tile(unseen, 10), signed(wider, unseen).ravel()).reshape(10, -1)

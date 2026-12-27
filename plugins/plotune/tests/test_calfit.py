@@ -1417,6 +1417,16 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(v["C_LIMIT"]["value"], [0])
         self.assertNotEqual(v["C_LIMIT"]["flag"], ["at limit"])
 
+    def test_two_equal_start_values_in_a_minimum(self):
+        def make(k):
+            x, n = self.random.uniform(0, 100, 600), self.random.uniform(0, 100, 600)
+            return dict(time=np.arange(600.0), x=x, n=n, z=np.minimum(np.interp(x, [0, 50, 100], [50, 200, 260]), 220) + n + self.random.normal(0, 1, 600))
+        for start in (150, 0):
+            v = self.limit_job('{"z": np.minimum(cal.curve("C_CURVE", u["x"]), cal["C_LIMIT"]) + cal["C_C"] * u["n"]}', make,
+                               [{"name": "C_CURVE", "x": [0, 50, 100], "start": start}, {"name": "C_LIMIT", "start": start}, {"name": "C_C", "start": 2}], {"z": {"channel": "z", "tolerance": 60}}, curve="0 400")
+            np.testing.assert_allclose([*v["C_CURVE"]["value"][:2], v["C_LIMIT"]["value"][0]], [50, 200, 220], atol=1)
+            self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
+
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
         with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):
