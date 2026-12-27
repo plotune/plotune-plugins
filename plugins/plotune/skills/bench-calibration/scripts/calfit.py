@@ -495,25 +495,28 @@ def on_grid(t, v, grid, step, hold, max_gap):
     j = np.minimum(i + 1, len(t) - 1)
     if hold:
         return np.where(grid < t[0] - step / 2, np.nan, v[i])
-    out, dust = np.interp(grid, t, v), 1e-12 * np.abs(v).max()
+    out = np.interp(grid, t, v)
+    for sample in (v[i], v[j]):  # a logged 90 stays 90, or `T > 90` in a model is a matter of chance
+        out = np.where(np.abs(out - sample) <= 1e-9 * np.abs(v[j] - v[i]) + 1e-12 * np.abs(sample), sample, out)
     across = t[j] - t[i] > limit
     if spacing < 0.75 * step:  # faster than the model's step: the mean over the step around each grid time
         # The window is symmetric, also at the ends. Otherwise this channel would be early or late against a slower one.
-        area = np.concatenate([[0.0], np.cumsum(np.diff(t) * (v[1:] + v[:-1]) / 2)])
-
-        def integral(x):
-            k = np.clip(np.searchsorted(t, x, "right") - 1, 0, len(t) - 1)
-            return area[k] + (x - t[k]) * (v[k] + np.interp(x, t, v)) / 2
-
         after = np.flatnonzero(np.diff(t) > limit) + 1  # the window does not reach into a hole either
         begin, end = t[np.append(0, after)], t[np.append(after - 1, len(t) - 1)]
         k = np.clip(np.searchsorted(begin, grid, "right") - 1, 0, None)
         half = np.clip(np.minimum(grid - begin[k], end[k] - grid), 0, step / 2)
         wide = half > 1e-6 * step
-        out[wide] = (integral(grid[wide] + half[wide]) - integral(grid[wide] - half[wide])) / (2 * half[wide])
-        dust += 16 * np.finfo(float).eps * np.abs(area).max() / step
-    for sample in (v[i], v[j]):  # a logged 90 stays 90, or `T > 90` in a model is a matter of chance
-        out = np.where(np.abs(out - sample) <= dust, sample, out)
+        a, b = grid[wide] - half[wide], grid[wide] + half[wide]
+        first, last = (np.clip(np.searchsorted(t, x, "right") - 1, 0, len(t) - 1) for x in (a, b))
+        after_a, one = np.minimum(first + 1, len(t) - 1), first == last
+        v_a, v_b = np.interp(a, t, v), np.interp(b, t, v)
+        # Each window has its own sum: with one running sum, a single 3.4e38 would spoil everything after it.
+        area = np.append(np.diff(t) * (v[1:] + v[:-1]) / 2, [0.0, 0.0])
+        inner = np.add.reduceat(area, np.stack([after_a, last], 1).ravel())[::2] if len(a) else np.zeros(0)
+        mean = np.where(one, (v_a + v_b) / 2, ((t[after_a] - a) * (v[after_a] + v_a) / 2 + np.where(last > after_a, inner, 0) + (b - t[last]) * (v[last] + v_b) / 2) / (b - a))
+        changes = np.append(0, np.cumsum(np.diff(v) != 0))
+        same = changes[first] == changes[np.searchsorted(t, b, "left").clip(0, len(t) - 1)]
+        out[wide] = np.where(same, v[first], mean)
     near = np.minimum(np.abs(grid - t[i]), np.abs(grid - t[j]))
     out[across] = np.where(near > step / 2, np.nan, np.where(grid - t[i] < t[j] - grid, v[i], v[j]))[across]
     out[(grid < t[0] - step / 2) | (grid > t[-1] + step / 2)] = np.nan
@@ -1208,7 +1211,8 @@ class Job:
         if why:
             raise JobError(f"{name}: {why}")
         if c.data_type in FLOATS:  # 3.4028235E+38 in an A2L is more than a float can hold
-            ends = np.sort(c.conversion.phys(np.array([-1.0, 1.0]) * float(np.finfo(FLOATS[c.data_type]).max))) if not c.conversion.c[2] else (-np.inf, np.inf)
+            with np.errstate(over="ignore"):
+                ends = np.sort(c.conversion.phys(np.array([-1.0, 1.0]) * float(np.finfo(FLOATS[c.data_type]).max))) if not c.conversion.c[2] else (-np.inf, np.inf)
             c.lower, c.upper = max(c.lower, float(ends[0])), min(c.upper, float(ends[1]))
         if "start" in item:
             x, y = (item.get(axis, self.tables.get(name, {}).get(axis, [])) for axis in ("x", "y"))
@@ -1254,8 +1258,9 @@ class Job:
             raise JobError(f"{name}: {table['values'].size} values, the A2L says {c.count}")
         # An ECU stores a limit of 0.3 as 0.30000001, and the panel exports it like that and then refuses it.
         close = 2 * float(np.finfo(FLOATS[c.data_type]).eps) if c.data_type in FLOATS else 1e-9
+        offset = 0.0 if c.conversion.c is None or c.conversion.c[2] else abs(float(c.conversion.phys(0.0)))  # 0 degC is stored as 273.15
         for limit in (c.lower, c.upper):
-            table["values"] = np.where(np.abs(table["values"] - limit) <= close * abs(limit), limit, table["values"])
+            table["values"] = np.where(np.abs(table["values"] - limit) <= close * (abs(limit) + offset), limit, table["values"])
         lower, upper = max(c.lower, item.get("min", -np.inf)), min(c.upper, item.get("max", np.inf))
         if not lower < upper:
             raise JobError(f"{name}: min and max leave no room inside the A2L limits {c.lower:g} to {c.upper:g}")
@@ -1745,10 +1750,11 @@ def _fit_part(args):
     batch.jumpy = frozenset(best["jumps"])
     sigma, idle = standard_errors(batch, job.tables, moving, best["p"], lower, upper, best["pull"])
     sigma = np.where(best["flat"], upper - lower, sigma)
+    twice = dict(zip(moving, 2 * sigma))
     return {"values": values, "unstable": best["unstable"], "kept": kept, "sigma": dict(zip(moving, sigma)), "jumps": best["jumps"], "no_effect": best["no_effect"],
             "idle": {cell for cell, i in zip(moving, idle) if i}, "ended": best["ended"], "predicted": predicted, "coarse": (before, after) if raw_steps and after > 1.1 * before else None,
             "shift": {(n, i): abs(values[n][i] - exact[n][i]) if (n, i) not in raw_steps or abs(values[n][i] - exact[n][i]) > raw_steps[n, i] else 0 for n, i in free},
-            "rounding": {(n, i): raw_steps.get((n, i), 0) * (1 if (n, i) in counted else 0.5) for n, i in free}}
+            "rounding": {(n, i): step if (n, i) in counted else max(0.5 * step, abs(values[n][i] - exact[n][i]) + twice.get((n, i), 0)) for (n, i), step in raw_steps.items()}}
 
 
 # ───────────── scores ─────────────
@@ -1874,7 +1880,7 @@ def command_fit(args):
                 continue
             crossed_in = [p for p in parts if (name, index) in p["free"]]
             spread = [abs(p["values"][name][index] - v[index]) for p in crossed_in]
-            moves[index] = min(max([2 * sigma[(name, index)], whole["shift"][name, index], *spread]), upper - lower)
+            moves[index] = min(max([2 * sigma[(name, index)] + whole["shift"][name, index], *spread]), upper - lower)
             if len(crossed_in) < len(parts):
                 flags[index] = "not cross-checked"
             if moves[index] > min(UNSETTLED * max(abs(v[index]), 0.1 * size), 0.5 * (upper - lower)):

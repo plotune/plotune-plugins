@@ -1229,6 +1229,27 @@ class CalfitTest(unittest.TestCase):
             self.assertLess(np.mean(~np.isin(out, [90, 20])), 0.01)
             self.assertFalse(np.any(out > 90))
 
+    def test_one_huge_sample_does_not_touch_the_others(self):
+        for every, step in ((0.1, 0.1), (0.01, 0.1)):
+            time = np.arange(0, 20, every)
+            value = np.round(np.sin(time), 3)
+            broken = value.copy()
+            broken[len(time) // 2] = 3.4028235e38
+            grid = np.arange(0, 20, step)
+            right, out = (calfit.on_grid(time, v, grid, step, False, None) for v in (value, broken))
+            away = np.abs(grid - 10) > 0.15
+            np.testing.assert_allclose(out[away], right[away], atol=1e-12)
+            np.testing.assert_allclose(right[away], np.sin(grid[away]), atol=0.002)
+
+    def test_a_shift_below_one_integer_step_is_in_the_plus_minus(self):
+        def make(k):
+            x = self.random.uniform(5, 15, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=6.2 * 0.3 * x + 5.2 + self.random.normal(0, 0.05, 400))
+        v = self.limit_job('{"z": cal["C_BYTE"] * 0.3 * u["x"] + cal["C_LIMIT"]}', make, [{"name": "C_BYTE", "start": 10}, {"name": "C_LIMIT", "start": 20}],
+                           {"z": {"channel": "z", "tolerance": 1}}, ("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"))
+        self.assertEqual(v["C_LIMIT"]["value"], [6])
+        self.assertGreaterEqual(v["C_LIMIT"]["plus_minus"][0], 0.8)
+
     def test_hold_is_true_or_false(self):
         self.map_job()
         job = self.job("", step_s=1.0, signals={"x": {"channel": "x", "hold": "false"}}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 10}}, fit=["C_C"])
