@@ -1250,6 +1250,32 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(v["C_LIMIT"]["value"], [6])
         self.assertGreaterEqual(v["C_LIMIT"]["plus_minus"][0], 0.8)
 
+    def test_a_gear_the_fit_never_saw_is_named(self):
+        gears = lambda k: self.random.choice([1, 2, 3, 4, 5] if k == 6 else [1, 2, 4, 5], 400).astype(float)
+        for k in range(7):
+            n = gears(k)
+            self.csv(f"r{k}.csv", time=np.arange(400.0), x=np.ones(400), n=n, z=3 + n + self.random.normal(0, 0.1, 400))
+        (self.dir / "ecu.a2l").write_text(A2L, encoding="utf-8")
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"] + u["n"]}\n', step_s=1.0, signals={"x": "x", "n": {"channel": "n", "hold": True}}, check="r6.csv",
+                       compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_C", "start": 5}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        code, out = self.run_tool("check", job)
+        self.assertEqual(code, 0, out)
+        report = (self.dir / "calibration" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("n 1, 2, 4, 5", report)
+        self.assertRegex(report, r"\| n \d+(\.\d+)?%")
+
+    def test_a_date_in_the_time_column_is_named(self):
+        (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
+        with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):
+            calfit.read_csv(self.dir / "d.csv", ["a"], {})
+
+    def test_a_state_is_not_called_held_through_a_pause(self):
+        t = np.delete(np.arange(1000.0), slice(101, 130))
+        self.csv("p.csv", time=t, a=np.sin(t), m=np.cos(t), g=np.where(t == 0, 3, np.nan))
+        job = {"step_s": 1.0, "signals": {"a": {"channel": "a"}, "g": {"channel": "g", "hold": True}}, "compare": {"m": {"channel": "m", "tolerance": 1}}}
+        self.assertIn("was held up to the pause at 100 s", calfit.load_recording(self.dir / "p.csv", job)[2])
+
     def test_hold_is_true_or_false(self):
         self.map_job()
         job = self.job("", step_s=1.0, signals={"x": {"channel": "x", "hold": "false"}}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 10}}, fit=["C_C"])

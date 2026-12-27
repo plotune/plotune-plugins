@@ -385,7 +385,7 @@ def read_csv(path, channels, job):
             cells = [row[c].strip() if c < len(row) else "" for c in columns]
             if decimal_comma:
                 commas = next((c for c in cells if "," in c), commas)
-                points = next((c for c in cells if "." in c), points)
+                points = next((c for c in cells if "." in c and ":" not in c), points)
                 if commas and points:
                     raise JobError(f"{path}, row {line(k)}: {commas} has a comma and {points} a point; write all numbers with a decimal point and without thousands separators")
                 grouped = grouped and all(re.fullmatch(r"[-+]?[1-9]\d{0,2}(\.\d{3})+", c) for c in cells if "." in c)
@@ -393,7 +393,8 @@ def read_csv(path, channels, job):
             try:
                 data.append([np.nan if c.lower() in NO_VALUE else float(c) for c in cells])
             except ValueError as exc:
-                raise JobError(f"{path}, row {line(k)}: {exc}") from exc
+                clock = re.search(r"\d:\d", cells[0])
+                raise JobError(f"{path}, row {line(k)}: " + (f"the time {cells[0]} is a clock time or a date; it has to be a number of seconds" if clock else str(exc))) from exc
         if points and grouped:
             unsure = points
         data = np.array(data, float).reshape(-1, len(columns))
@@ -630,6 +631,7 @@ def load_recording(path, job):
     if 5 * step < apart < np.inf:
         notes.append(f"{name}: the samples are {apart:g} s apart, but step_s is {step:g}; is the time in seconds?")
     pauses = np.clip(holes, grid[0], grid[-1])[np.isfinite(holes).all(1)]
+    stops = pauses[:, 0]
     paused = np.cumsum(np.stack([np.zeros(len(pauses)), pauses[:, 1] - pauses[:, 0]], 1).ravel()) if len(pauses) else np.zeros(1)
     pauses = pauses.ravel() if len(pauses) else np.zeros(1)
     for c in sorted({s["channel"] for s in used if s.get("hold")}):
@@ -641,7 +643,9 @@ def load_recording(path, job):
         k = int(np.argmax(holes))
         if holes[k] > min(0.05 * whole, 100 * step) and holes[k] > 20 * usual or holes[-1] > 0.1 * whole:
             k = k if holes[k] > 20 * usual else len(holes) - 1
-            notes.append(f"{name}: {c} has no value for {holes[k]:.10g} s after {t[k]:.10g} s and was held; right only if it is logged on change")
+            stop = stops[(stops >= t[k]) & (stops < t[k + 1])]
+            upto = f" up to the pause at {stop[0]:.10g} s" if len(stop) else ""
+            notes.append(f"{name}: {c} has no value for {holes[k]:.10g} s after {t[k]:.10g} s and was held{upto}; right only if it is logged on change")
     if kept > 0.98:
         return parts, kept, "; ".join(notes) or None
     named = [*((s["channel"], u[k]) for k, s in job["signals"].items()), *((s["channel"], m[k]) for k, s in job["compare"].items())]
@@ -1858,6 +1862,7 @@ def command_fit(args):
               "check_recordings": [Path(f).name for f in job.check_files],
               "seconds": float(sum(len(p["t"]) for p in all_parts) * job.j["step_s"]),
               "today": score(all_parts, today, compare), "fit": score(all_parts, whole["predicted"], compare),
+              "states": {s: np.unique(np.concatenate([p["u"][s] for p in all_parts])).tolist() for s, how in job.j["signals"].items() if how.get("hold")},
               "range": {s: [float(min(p["u"][s].min() for p in all_parts)), float(max(p["u"][s].max() for p in all_parts))]
                         for s in job.j["signals"]}, "values": {}}
     if parts:
@@ -1962,6 +1967,7 @@ def command_check(args):
     result["recordings"] = []
     for p in parts:
         outside = {s: float(np.mean((p["u"][s] < lo) | (p["u"][s] > hi))) for s, (lo, hi) in result["range"].items()}
+        outside.update({s: float(np.mean(~np.isin(p["u"][s], seen))) for s, seen in result["states"].items() if len(seen) <= 20})
         result["recordings"].append({"name": p["name"], "seconds": float(len(p["t"]) * job.j["step_s"]), "scores": score([p], now, compare, True),
                                      "outside": {s: v for s, v in outside.items() if v > 0}})
     failed = []
@@ -2064,10 +2070,11 @@ def report(job, r, dcm):
             weak.append(f"- {span}: " + (f"only {percent(w['share'])} of the data" if w["share"] else "no data"))
         weak += [f"- {span}: {o} RMSE {e:.3g} {compare[o]['unit']}, above the tolerance of {compare[o]['tolerance']:g}" for o, e in w["rmse"].items()]
     lines += weak or ["No weak spot found in the ranges the recordings cover."]
-    lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
-              + ", ".join(f"{s} {a:.4g} to {b:.4g}" for s, (a, b) in r["range"].items()) + ".", ""]
+    lines += ["", "Outside the ranges and states below there is no data, and the values say nothing about it: "
+              + ", ".join(f"{s} " + (", ".join(f"{v:.4g}" for v in r["states"][s]) if len(r["states"].get(s, [])) in range(1, 21) else f"{a:.4g} to {b:.4g}")
+                          for s, (a, b) in r["range"].items()) + ".", ""]
     lines += [f"- {n}" for n in r["notes"]]
-    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step, and for one that makes up for the rounding of another at least that shift.", ""]
+    lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step, and for one that makes up for the rounding of another at least that shift; rounding alone does not mark it as not settled.", ""]
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
     if singles:
         lines += [row("Characteristic", "Start", "Fitted", "±", "Unit", ""), row(*["---"] * 6)]
