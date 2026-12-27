@@ -59,7 +59,7 @@ def predict(u, cal):
     return {"torque": cal.map("TQ_Map", u["speed"], u["current"]) - cal.curve("TQ_Friction", u["speed"])}
 ```
 
-**With memory** (temperatures, state of charge, filters). `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample:
+**With memory** (temperatures, state of charge, filters). `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step:
 
 ```python
 def start(u, measured, cal):
@@ -102,4 +102,4 @@ def step(u, x, cal, dt):
 | Several values that shape one curve (a tyre formula, `B`, `C` and `E`) | Another combination can fit just as well, without a mark: the output is right, the values are no physical constants. Compare fits from other start values, or fix the known ones. The same holds for break points, such as a dead band, that start far from the right place |
 | The error stays large in a model with a knee, a break point or an optimum, with values at a limit or not settled | The fit can stop at a wrong place. Try other start values for the break point or the optimum |
 | "no finite result with the start values" | The model divides by zero there (a speed of 0, for example: guard it with `np.maximum`), or the start values make it unstable: check units and `step_s` |
-| Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes. Take limits that the recordings never reach out of `fit`: the search tries many start values for them |
+| Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes. Take limits that the recordings never reach out of `fit`: the search tries many start values for them, with `--quick` too. It does the same for the cells of a large map that lie behind a limit, where only less data helps |

@@ -1473,10 +1473,19 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     quarters = np.zeros((4 * recordings, len(free)))
     H, _, noise = batch.normal(tables, free, p, lower, upper, quarters)
     no_slope = np.diag(H) == 0
-    H = H + np.diag(np.broadcast_to(pull, len(free)))
-    scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
-    size, direction = np.linalg.eigh(H / np.outer(scale, scale))
-    sure = size > 1e-9 * size.max()
+    def directions(H):
+        scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
+        size, direction = np.linalg.eigh(H / np.outer(scale, scale))
+        return scale, size, direction, size > 1e-9 * size.max()
+
+    scale, size, direction, sure = directions(H)
+    # The pull settles how a helper cell and its neighbour share a value. It says nothing about a table that trades off
+    # against an offset or a gain, although the start value of one such cell would seem to pin them all.
+    names = np.array([n for n, _ in free])
+    pull = np.broadcast_to(pull, len(free))
+    trades = [set(names[members]) for members in ((np.abs(direction[:, ~sure]) > 1e-3) & ~no_slope[:, None]).T if (pull[members] > 0).any()]
+    if (pull > 0).any() and all(len(tables) == 1 for tables in trades):
+        scale, size, direction, sure = directions(H + np.diag(pull))
     inverse = direction[:, sure] / size[sure] @ direction[:, sure].T
     spread = lambda blocks: np.sqrt((((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)) / scale
     sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
@@ -1670,7 +1679,7 @@ def other_starts(job, batch, best, begin, log):
     absorbed by the values under it: once they have taken its shape, no slope leads back."""
     clear = lambda new, now: new.sum() < 0.99 * now.sum() and (new < now * (1 - np.clip(50 / batch.counts[:, None], 1e-3, 0.2))).any()
     groups = {}
-    for name, index in best["no_effect"]:
+    for name, index in sorted(best["no_effect"]):
         if job.a2l[name].kind in ("VALUE", "VAL_BLK"):
             groups.setdefault(name, []).append(index)
     seen = coverage(batch, job.with_values(best["values"]))

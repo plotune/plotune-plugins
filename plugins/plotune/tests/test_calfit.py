@@ -624,6 +624,16 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(v["flag"][2:], ["", "kept"])
         self.assertLess(v["plus_minus"][2], 0.05)
 
+    def test_a_kept_cell_does_not_pin_values_that_trade_off(self):
+        def make(k):
+            x = np.interp(np.arange(600), np.arange(0, 640, 20), self.random.uniform(0, 19, 32))
+            if k < 2:
+                x[100:104] = [20, 22, 24, 26]
+            return dict(time=np.arange(600.0), x=x, n=x, z=np.interp(x, X, [3, 8, 17, 23]) + 10 + self.random.normal(0, 0.3, 600))
+        values = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) + cal["C_LIMIT"]}', make, [{"name": "C_CURVE", "x": X, "start": 1}, {"name": "C_LIMIT", "start": 0}],
+                                {"z": {"channel": "z", "tolerance": 1}}, a2l=("0 3 READ_ONLY", "-100 100"))
+        self.assertEqual((values["C_CURVE"]["flag"], values["C_LIMIT"]["flag"]), (["unsettled"] * 3 + ["kept"], ["unsettled"]), values)
+
     def test_a_map_under_a_limit_curve(self):
         x_axis, y_axis = [0, 10, 20, 30], [0, 50, 100]
         true = np.array([[20 * i + 0.9 * y for y in y_axis] for i in range(1, 5)])
