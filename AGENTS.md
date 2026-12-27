@@ -25,6 +25,7 @@ python tools/check_gateway_tools.py       # skills in plugins/plotune name only 
 python tools/build_claude_directory.py --check   # directory/claude/plotune matches plugins/plotune
 python -I -m unittest discover -s tools/tests
 node --test tools/tests/opencode-adapter.test.mjs
+python -m unittest discover -s plugins/plotune/tests   # bench-calibration script; needs numpy
 python tools/package_openai.py plotune    # builds dist/ (gitignored) and validates the OpenAI ZIP
 python tools/check_version_bumps.py --base origin/main   # in a branch with plugin changes
 claude plugin validate .
@@ -47,9 +48,9 @@ claude plugin validate .
 
 ## Conventions
 
-- **`plotune` bundles `plotune-requirements`.** A change to a bundled path of the source plugin changes the `plotune` copy too: run `python tools/sync_bundles.py` and bump both plugins (`plotune-requirements` for the source change, `plotune` for the copy). `plotune`'s own skills (`plotune-orientation`, `stream-orientation`, `pltx-recordings`) use gateway tool names only; `tools/check_gateway_tools.py` enforces it. After a catalog change in the monorepo, regenerate `gateway-tools.json` and review the diff.
+- **`plotune` bundles `plotune-requirements`.** A change to a bundled path of the source plugin changes the `plotune` copy too: run `python tools/sync_bundles.py` and bump both plugins (`plotune-requirements` for the source change, `plotune` for the copy). `plotune`'s own skills (`plotune-orientation`, `stream-orientation`, `pltx-recordings`, `bench-calibration`) use gateway tool names only; `tools/check_gateway_tools.py` enforces it. After a catalog change in the monorepo, regenerate `gateway-tools.json` and review the diff.
 - **`plotune-nexus` is edited here.** The copy in the monorepo (`products/nexus/plotune-nexus-plugin`) is not its source; do not carry changes from there without comparing.
-- **Directory edition text.** `directory/claude/plotune` ships no scripts, templates or migrations. Wrap any skill or doc text that needs them in `<!-- full-plugin-only -->` … `<!-- /full-plugin-only -->`; `tools/build_claude_directory.py` leaves it out and refuses other text that names those folders.
+- **Directory edition text.** `directory/claude/plotune` ships no scripts, templates or migrations. Wrap any skill or doc text that needs them in `<!-- full-plugin-only -->` … `<!-- /full-plugin-only -->`; `tools/build_claude_directory.py` leaves it out and refuses other text that names those folders. A skill that is nothing without its script goes into `FULL_ONLY_SKILLS` there and is left out whole.
 - Plugin `name` equals its directory name, kebab-case. Display names ("Plotune Nexus") go in `displayName` / `interface.displayName`; changing `name` breaks installs.
 - A skill's frontmatter `name` equals its directory; `description` is at most 1024 characters and says *when to use it*.
 - **Per-user MCP URLs** (Nexus) must never be a fixed URL and never live in a root `.mcp.json` (Codex/Copilot would load an unresolved placeholder). Claude's `userConfig` + `mcp/claude-nexus.mcp.json` is the pattern; other tools use their own `mcp add`.

@@ -111,6 +111,13 @@ class BuildClaudeDirectoryTest(unittest.TestCase):
                     build.build(self.root)
                 target.unlink()
 
+    def test_leaves_out_skills_that_need_a_script(self):
+        write(self.root / "plugins/plotune/skills/bench-calibration/SKILL.md", "---\nname: bench-calibration\n---\nRun `scripts/calfit.py`.\n")
+        write(self.root / "plugins/plotune/skills/bench-calibration/scripts/calfit.py", "print(1)\n")
+        build.build(self.root)
+        self.assertFalse((self.out / "skills/bench-calibration").exists())
+        self.assertTrue((self.out / "skills/one/SKILL.md").exists())
+
     def test_strips_full_plugin_only_text(self):
         write(self.root / "plugins/plotune/skills/one/SKILL.md",
               "---\nname: one\n---\nUse RMS.<!-- full-plugin-only --> Or run `scripts/review.py`.<!-- /full-plugin-only -->\n\n"
