@@ -1636,7 +1636,8 @@ def other_starts(job, batch, best, begin, log):
         ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
         far = max(abs(least), abs(most))
         near = min(far, 2 * float(np.nanmax(np.abs(batch.m))))  # the limits can be absurdly wide
-        if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near:  # switched off with 0 or a very high value: no share of it leads anywhere
+        if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near or least < 0 < most:
+            # Switched off with 0 or a very high value, or perhaps with the wrong sign: no share of it leads anywhere.
             ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
                      if least <= v <= most]
         for words, values in ways:
@@ -1691,7 +1692,7 @@ def found_since(job, batch, begin, best, trying):
     return begin
 
 
-def rounded_together(job, batch, values, free, integers):
+def rounded_together(job, batch, values, free, integers, helpers):
     """Values stored as integers rounded one after the other, the one where it matters most first, while the others make up
     for it: a gain that ends at 1.22 instead of 1.229 needs another offset."""
     old = job.with_values(values)
@@ -1713,7 +1714,7 @@ def rounded_together(job, batch, values, free, integers):
             p[rest] = np.clip(p[rest] - np.linalg.lstsq(H[np.ix_(rest, rest)], H[rest, k] * change, rcond=1e-12)[0], lower[rest], upper[rest])
     now = {n: v.copy() for n, v in values.items()}
     for k, (n, i) in enumerate(free):
-        now[n][i] = store(k, p[k]) if whole[k] else p[k]
+        now[n][i] = p[k] if (n, i) in helpers else store(k, p[k])
     return now
 
 
@@ -1768,7 +1769,7 @@ def rounded(job, batch, exact, free, helpers):
         return new if error(new) < error(values) else values
 
     found = []
-    for begin in (lambda: values, lambda: rounded_together(job, batch, exact, moving, set(whole))):
+    for begin in (lambda: values, lambda: rounded_together(job, batch, exact, moving, set(whole), helpers)):
         try:
             values = {n: v.copy() for n, v in begin().items()}
         except (JobError, np.linalg.LinAlgError):
@@ -1948,7 +1949,8 @@ def command_fit(args):
         kept = {tuple(c) for c in whole["kept"].get(name, [])}
         moves = np.zeros(v.shape)
         flags = np.full(v.shape, "", dtype=object)
-        size = max(float(np.mean(np.abs(v))), 1e-300)
+        # Beside its neighbours a cell of a curve near 0 is nothing special; the values of a block are independent.
+        size = max(float(np.mean(np.abs(v))) if job.a2l[name].kind in ("CURVE", "MAP") else 0.0, 1e-300)
         ends = job.a2l[name].stored([lower, upper], lower, upper)
         for index in np.ndindex(v.shape):
             if index in kept:
@@ -2072,7 +2074,7 @@ def command_check(args):
             curve = curve[:-4] + "_.csv"
         result["curves"].append(curve)
         np.savetxt(folder / curve, np.stack(list(columns.values()), 1), delimiter=",",
-                   header=",".join('"' + c.replace('"', '""') + '"' if set(c) & set(',"') else c for c in columns), comments="", encoding="utf-8", fmt=["%.14g"] + ["%.7g"] * (len(columns) - 1))
+                   header=",".join('"' + c.replace('"', '""') + '"' if set(c) & set(',"') else c for c in columns), comments="", encoding="utf-8", fmt=["%.16g"] + ["%.7g"] * (len(columns) - 1))
     (job.out / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     (job.out / "report.md").write_text(report(job, result, name), encoding="utf-8")
     write_dcm(job.out / name, items, job.epk, comments)

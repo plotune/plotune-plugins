@@ -1370,6 +1370,23 @@ class CalfitTest(unittest.TestCase):
             with self.assertRaisesRegex(calfit.JobError, "a header but no samples"):
                 calfit.read_csv(self.dir / "d.csv", ["a"], {})
 
+    def test_floats_beside_an_integer_are_stored_as_the_ecu_holds_them(self):
+        def make(k):
+            x = self.random.uniform(0, 10, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=12.345678 * x + 20 + self.random.normal(0, 0.1, 400))
+        v = self.limit_job('{"z": cal["C_C"] * u["x"] + cal["C_LIMIT"]}', make, [{"name": "C_C", "start": 5}, {"name": "C_LIMIT", "start": 5}], {"z": {"channel": "z", "tolerance": 1}},
+                           ("RL_F 0 CM_ID 0 3 READ_ONLY", "RL_B 0 CM_ID 0 200"))
+        gain = v["C_C"]["value"][0]
+        self.assertEqual(gain, float(str(np.float32(gain))))
+
+    def test_a_floor_that_starts_below_zero_is_found(self):
+        def make(k):
+            x = self.random.uniform(0, 60, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=np.maximum(np.interp(x, [0, 20, 40, 60], [-5, 15, 45, 80]), 25) + self.random.normal(0, 0.5, 400))
+        v = self.limit_job('{"z": np.maximum(cal.curve("C_CURVE", u["x"]), cal["C_LIMIT"])}', make, [{"name": "C_CURVE", "x": [0, 20, 40, 60], "start": 50}, {"name": "C_LIMIT", "start": -20}],
+                           {"z": {"channel": "z", "tolerance": 4}}, ("0 3 READ_ONLY", "-200 400"))
+        self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 25, delta=0.2)
+
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")
         with self.assertRaisesRegex(calfit.JobError, "clock time or a date"):
