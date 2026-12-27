@@ -515,8 +515,8 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(set(out[np.isfinite(out)].round(9)), {0, 100})
         self.assertEqual(np.isnan(out).sum(), 7)
 
-    def limit_job(self, model, make, fit, compare, a2l=("0 3 READ_ONLY", "0 500")):
-        (self.dir / "ecu.a2l").write_text(A2L.replace("C_LOCKED", "C_LIMIT").replace(*a2l), encoding="utf-8")
+    def limit_job(self, model, make, fit, compare, a2l=("0 3 READ_ONLY", "0 500"), curve="-100 400"):
+        (self.dir / "ecu.a2l").write_text(A2L.replace("C_LOCKED", "C_LIMIT").replace(*a2l).replace("CM_ID -100 400", f"CM_ID {curve}"), encoding="utf-8")
         for k in range(7):
             self.csv(f"r{k}.csv", **make(k))
         job = self.job("import numpy as np\ndef predict(u, cal):\n    return " + model + "\n", step_s=1.0, signals={"x": "x", "n": "n"}, check="r6.csv", compare=compare, fit=fit)
@@ -756,6 +756,24 @@ class CalfitTest(unittest.TestCase):
         v = self.limit_job('{"z": np.maximum(12 * cal["C_C"] * u["n"] + 5, cal.curve("C_CURVE", u["x"]))}', make, [{"name": "C_C", "start": 1.2}, {"name": "C_CURVE", "x": X, "start": [0] * 4}],
                            {"z": {"channel": "z", "tolerance": 2}})
         np.testing.assert_allclose(v["C_CURVE"]["value"], [30, 35, 45, 40], atol=0.6)
+
+    def test_a_limit_that_is_switched_off_with_a_high_value_is_found(self):
+        def make(k):
+            x, n = self.random.uniform(0, 30, 1000), self.random.uniform(0, 30, 1000)
+            return dict(time=np.arange(1000.0), x=x, n=n, z=np.minimum(12 * n + 5, np.interp(x, X, [90, 80, 70, 60])) + self.random.normal(0, 0.5, 1000))
+        for fitted, model in (({"name": "C_LIMIT", "start": 65535}, 'np.interp(u["x"], [0, 10, 20, 30], [90, 80, 70, 60]) * cal["C_LIMIT"] / 100'), ({"name": "C_CURVE", "x": X, "start": [65535] * 4}, 'cal.curve("C_CURVE", u["x"])')):
+            v = self.limit_job('{"z": np.minimum(12 * cal["C_C"] * u["n"] + 5, ' + model + ')}', make, [{"name": "C_C", "start": 1.2}, fitted],
+                               {"z": {"channel": "z", "tolerance": 2}}, ("0 3 READ_ONLY", "0 65535"), curve="-100 65535")
+            self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
+        np.testing.assert_allclose(v["C_CURVE"]["value"], [90, 80, 70, 60], atol=0.6)
+
+    def test_what_one_stretch_pins_has_a_real_uncertainty(self):
+        def make(k):
+            n = self.random.uniform(0, 50, 1000)
+            n[100:115] += 40 * (k == 2)
+            return dict(time=np.arange(1000.0), x=n, n=n, z=np.minimum(n, 60) + self.random.normal(0, 0.1, 1000))
+        v = self.limit_job('{"z": np.minimum(cal["C_C"] * u["n"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 1.2}, {"name": "C_LIMIT", "start": 80}], {"z": {"channel": "z", "tolerance": 2}})
+        self.assertGreater(v["C_LIMIT"]["plus_minus"][0], 0.02)
 
     def test_a_map_of_one_point_can_be_checked(self):
         make = lambda k: dict(time=np.arange(500.0), x=np.arange(500.0), n=np.arange(500.0), z=7 + self.random.normal(0, 0.1, 500))

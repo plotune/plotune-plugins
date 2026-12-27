@@ -23,7 +23,10 @@ from concurrent.futures import ProcessPoolExecutor
 from itertools import takewhile
 from pathlib import Path
 
-import numpy as np
+for _threads in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
+    os.environ.setdefault(_threads, "1")  # before numpy: there is a process per core already
+
+import numpy as np  # noqa: E402
 
 MIN_CELL_SAMPLES = 20    # a table cell that saw less than this keeps its start value
 MIN_CELL_RECORDINGS = 2  # ... and so does one that only one recording reached
@@ -1205,7 +1208,7 @@ class Job:
                 values = np.asarray(item["start"], float)
             except (TypeError, ValueError) as exc:
                 raise JobError(f"{name}: start is not a number or a full table ({exc})") from exc
-            shape = {"VALUE": (1,), "VAL_BLK": (values.size,), "CURVE": (len(x),), "MAP": (len(x), len(y))}[c.kind]
+            shape = {"VALUE": (1,), "VAL_BLK": (c.count if c.count and values.size == 1 else values.size,), "CURVE": (len(x),), "MAP": (len(x), len(y))}[c.kind]
             if (values.size != 1 and values.shape != shape) or 0 in shape:
                 raise JobError(f"{name}: start is {' x '.join(map(str, values.shape)) or 'one value'}, but it needs {' x '.join(map(str, shape))}"
                                + (", a list per x point" if c.kind == "MAP" else ""))
@@ -1366,7 +1369,7 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     make every value look certain. The larger of two estimates: every recording, or every quarter of one, as one observation."""
     recordings = batch.owner[1]
     quarters = np.zeros((4 * recordings, len(free)))
-    H, _, _ = batch.normal(tables, free, p, lower, upper, quarters)
+    H, _, total = batch.normal(tables, free, p, lower, upper, quarters)
     no_slope = np.diag(H) == 0
     H = H + np.diag(np.broadcast_to(pull, len(free)))
     scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
@@ -1375,6 +1378,8 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     inverse = direction[:, sure] / size[sure] @ direction[:, sure].T
     spread = lambda blocks: np.sqrt((((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)) / scale
     sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
+    # Where a single stretch pins a value there is nothing to compare it with: then at least the noise of its samples.
+    sigma = np.maximum(sigma, np.sqrt(total / batch.compared * np.maximum(np.diag(inverse), 0)) / scale)
     # A direction the data does not see at all, such as two values that only act as a sum, leaves its values free.
     # Judged in the values themselves too: a cell with little data moves with the rest, but is small in the scaled direction.
     free_to_move = (direction[:, ~sure] ** 2).sum(1) > 1e-3
@@ -1562,7 +1567,7 @@ def other_starts(job, batch, best, begin, log):
         ways = [(f"{factor:g} of its value", factor * now) for factor in (0.8, 0.6, 0.4, 0.25, 1.25, 1.6, 2.5)]
         far = max(abs(least), abs(most))
         near = min(far, 2 * float(np.nanmax(np.abs(batch.m))))  # the limits can be absurdly wide
-        if np.abs(now).max() < 0.01 * far:  # a floor that is switched off with 0: no share of it leads anywhere
+        if np.abs(now).max() < 0.01 * far or np.abs(now).min() > 2 * near:  # switched off with 0 or a very high value: no share of it leads anywhere
             ways += [(f"{v:g}", np.full(len(cells), v)) for v in sorted({sign * share * scale for scale in {far, near} for share in (0.01, 0.03, 0.1, 0.2, 0.4, 0.7) for sign in (1, -1)}, key=abs)
                      if least <= v <= most]
         for words, values in ways:
