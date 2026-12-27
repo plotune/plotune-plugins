@@ -27,7 +27,7 @@ Paths are relative to the job file.
 | Key | Meaning |
 |---|---|
 | `start` | DCM 2.0 file with today's values and axis points. Everything the model reads must be here or have a `start` in `fit` |
-| `recordings` | One pattern or a list |
+| `recordings` | One pattern or a list. A CSV file needs one column per channel; Plotune's own signal CSV and `pltx export` write one row per sample, so use the PLTX file instead |
 | `check` | The held-out recordings. If it is missing, the script stops and proposes a random fifth to copy into the job. Pick whole recordings that look like real use, before you look at any result |
 | `step_s` | The step time of the ECU function. Faster signals are averaged over a step, slower inputs interpolated. A slower measured output counts only where it has a sample. A larger step makes trials faster; use the real one for the final fit |
 | `signals` | Model name to channel name. A name that is in several channel groups of an MF4 file is written with the group: `"2:rpm"`. For gears, states and switches use `{"channel": "gear", "hold": true}`, which keeps the last value until the next one, however long that takes, so signals logged only when they change work too. After a hole in the whole recording (every channel without `hold` misses two samples or more, for longer than `step_s`) such a signal counts as missing until its next sample after the hole, because it may have changed in between; `max_gap_s` sets how long a hole has to be. A state that an MF4 file shows as text comes as its number; in a channel without `hold` that is otherwise numeric, a text such as "SNA" is a missing value. A slow input is interpolated across a hole of up to 5 of its own sample intervals |
@@ -40,6 +40,8 @@ Paths are relative to the job file.
 Supported: VALUE, VAL_BLK, CURVE and MAP with integer or float data and an IDENTICAL, LINEAR or first-order RAT_FUNC conversion. A COMPU_METHOD that is missing from the A2L is refused. Of several MODULEs the first is read. Values are rounded to what the ECU can store before they are scored.
 
 ## model.py
+
+Put constants in this file or in a Python file it imports. `check` notices when those change after the fit, but not when a data file that the model reads does.
 
 The script runs many candidates and all recordings at once, so every value is a numpy array. **Use only elementwise operations**: `numpy.where` instead of `if`, `numpy.clip` instead of `min` and `max`, no loops over samples. **Leave out the rounding of the ECU's integer arithmetic**: the search needs an output that changes smoothly with every value. Never change `u`, `x` or a value from `cal` in place (`speed /= 2`); that stops with an error.
 

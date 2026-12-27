@@ -318,7 +318,7 @@ def write_dcm(path, items, epk, comments):
 
 # ───────────── recordings ─────────────
 
-NO_VALUE = {"#n/a", "#nv", *(f"{sign}1.#{what}" for sign in ("", "-") for what in ("qnan", "snan", "ind", "inf")), "", "-", "na", "n/a", "null", "none"}
+NO_VALUE = {"#n/a", "#nv", *(f"{sign}1.#{what}" for sign in ("", "-") for what in ("qnan", "qnan0", "snan", "snan0", "ind", "ind00", "inf", "inf00")), "nan(ind)", "-nan(ind)", "nan(snan)", "-nan(snan)", "", "-", "na", "n/a", "null", "none"}
 
 
 def read_csv(path, channels, job):
@@ -332,7 +332,8 @@ def read_csv(path, channels, job):
         raise JobError(f"{path}: the first column has no name, so it may be a row number; name the time channel as \"time\" in the job. The columns are {', '.join(names[1:])}")
     missing = [c for c in [time, *channels] if c not in names]
     if missing:
-        raise JobError(f"{path}: no channel {', '.join(missing)}; it has {', '.join(names)}")
+        raise JobError(f"{path}: no channel {', '.join(missing)}; it has {', '.join(names)}"
+                       + ("; a CSV file needs one column per channel, so record or export this as PLTX" if {"channel", "value"} <= set(names) else ""))
     double = [c for c in [time, *channels] if names.count(c) > 1]
     if double:
         raise JobError(f"{path}: more than one column is called {', '.join(double)}")
@@ -1287,7 +1288,7 @@ class Job:
             owner[self.hash[f]] = f
 
     def digest(self):
-        """Changes when anything the fit depends on changes: job, model and its helper files, A2L, start DCM, recordings."""
+        """Changes when one of these changes: job, model and its helper files, A2L, start DCM, recordings."""
         h = hashlib.sha256()
         for f in [self.path, *helper_files(self.model_path), self.dir / self.j["a2l"],
                   *([self.dir / self.j["start"]] if self.j.get("start") else [])]:
@@ -1498,11 +1499,15 @@ def solve(job, batch, begin, log):
 def bounds(batch, tables, free, p, lower, upper, old):
     """The values that the data only bounds, such as a table cell behind a limit: a quarter more or less changes nothing.
     One of those goes back to its start value where the data allows that."""
-    size = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
+    size = quarter = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
+    H, _, now = batch.normal(tables, free, p, lower, upper)
+    with np.errstate(divide="ignore"):  # a quarter of a value near 0 is nothing: at least what the slope says must show
+        shows = 9 * np.sqrt(now / batch.compared / np.diag(H))
+    size = np.where(np.isfinite(shows), np.maximum(size, shows), size)
     tries = np.clip(np.concatenate([p[None], p + np.diag(size), p - np.diag(size)]), lower, upper)
     errors = batch.errors(Cal(tables, free, tries))
     slack = 9 * errors[0] / batch.compared
-    room = np.abs(tries[1:] - p).max(1) > 0.5 * np.tile(size, 2)
+    room = np.abs(tries[1:] - p).max(1) > 0.5 * np.tile(quarter, 2)
     flat = (room & (errors[1:] <= errors[0] + slack)).reshape(2, -1).any(0)
     p, now = p.copy(), errors[0]
     for k in np.flatnonzero(flat & (p != old)):
@@ -1893,7 +1898,7 @@ def report(job, r, dcm):
         lines.append(row(p["name"], duration(p['seconds']), *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
-    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: other recordings give a clearly different value, or the data only says at least or at most this", "at limit": "at its limit: the model may be missing something",
+    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
              "not smooth": "not smooth: the model switches or rounds here, so the search may have stopped at a wrong value and ± is too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}

@@ -686,6 +686,14 @@ class CalfitTest(unittest.TestCase):
                            [{"name": "C_CURVE", "x": X, "start": [5] * 4}, {"name": "C_LIMIT", "start": 30}], {"z": {"channel": "z", "tolerance": 5}}, ("0 3 READ_ONLY", "-500 500"))
         self.assertEqual(v["C_LIMIT"]["flag"] + v["C_CURVE"]["flag"], ["unsettled"] * 5)
 
+    def test_a_value_of_zero_is_settled(self):
+        def make(k):
+            x, n = self.random.uniform(0, 30, 1200), self.random.uniform(0, 10, 1200)
+            return dict(time=np.arange(1200.0), x=x, n=n, z=2 * n + np.interp(x, X, [3, 0, -1.5, -4]) + self.random.normal(0, 0.2, 1200))
+        v = self.limit_job('{"z": 2 * u["n"] + cal.curve("C_CURVE", u["x"])}', make, [{"name": "C_CURVE", "x": X, "start": [0] * 4}],
+                           {"z": {"channel": "z", "tolerance": 1}}, ("0 500", "-100 100"))["C_CURVE"]
+        self.assertLess(max(v["plus_minus"]), 0.1)
+
     def test_two_limits_do_not_take_over_from_each_other(self):
         for high in (150, 300):
             def make(k):
