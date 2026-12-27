@@ -634,6 +634,34 @@ class CalfitTest(unittest.TestCase):
                                 {"z": {"channel": "z", "tolerance": 1}}, a2l=("0 3 READ_ONLY", "-100 100"))
         self.assertEqual((values["C_CURVE"]["flag"], values["C_LIMIT"]["flag"]), (["unsettled"] * 3 + ["kept"], ["unsettled"]), values)
 
+    def test_a_kept_cell_does_not_pin_the_level_of_a_table_read_twice(self):
+        def make(k):
+            x = np.interp(np.arange(600), np.arange(0, 640, 20), self.random.uniform(0, 19, 32))
+            if k < 2:
+                x[100:104] = [20, 22, 24, 26]
+            n = np.roll(x, 37)
+            return dict(time=np.arange(600.0), x=x, n=n, z=np.interp(x, X, [13, 18, 27, 33]) - np.interp(n, X, [13, 18, 27, 33]) + self.random.normal(0, 0.3, 600))
+        for start in (0, 1, 5):
+            v = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) - cal.curve("C_CURVE", u["n"])}', make, [{"name": "C_CURVE", "x": X, "start": start}], {"z": {"channel": "z", "tolerance": 1}})["C_CURVE"]
+            self.assertEqual(v["flag"], ["unsettled"] * 3 + ["kept"], v)
+
+    def test_a_trade_off_elsewhere_does_not_unsettle_a_cell_beside_a_kept_one(self):
+        def make(k):
+            x = self.random.permutation(np.repeat([0.0, 10.0, 20.05], 200))
+            n = self.random.uniform(1, 5, 600)
+            return dict(time=np.arange(600.0), x=x, n=n, z=np.interp(x, X, [1, 2, 4, 7]) * n + 5 + self.random.normal(0, 0.05, 600))
+        values = self.limit_job('{"z": cal.curve("C_CURVE", u["x"]) * u["n"] + cal["C_C"] + cal["C_LIMIT"]}', make,
+                                [{"name": "C_CURVE", "x": X, "start": 3}, {"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 2}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertEqual((values["C_CURVE"]["flag"], values["C_C"]["flag"], values["C_LIMIT"]["flag"]), (["", "", "", "kept"], ["unsettled"], ["unsettled"]), values)
+
+    def test_a_reciprocal_integer_with_a_limit_of_zero(self):
+        def make(k):
+            x = self.random.uniform(0, 30, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=7.7 * x + self.random.normal(0, 0.1, 400))
+        v = self.limit_job('{"z": 10 * cal["C_R"] * u["x"]}', make, [{"name": "C_R", "start": 0.2}], {"z": {"channel": "z", "tolerance": 5}},
+                           a2l=("COEFFS 0 1000 0 0 0 1", "COEFFS 0 0 100 0 1 0"))["C_R"]
+        self.assertAlmostEqual(v["value"][0], 100 / 130, places=4)
+
     def test_a_map_under_a_limit_curve(self):
         x_axis, y_axis = [0, 10, 20, 30], [0, 50, 100]
         true = np.array([[20 * i + 0.9 * y for y in y_axis] for i in range(1, 5)])

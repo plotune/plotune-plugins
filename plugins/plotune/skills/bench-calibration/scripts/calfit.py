@@ -1294,6 +1294,10 @@ class Job:
         why = c.why_not()
         if why:
             raise JobError(f"{name}: {why}")
+        _, _, e, f = c.conversion.c
+        if e and -f / e in (c.lower, c.upper):  # a limit of 0 for a value that is stored as 1/x
+            least = 1e-12 * (c.upper - c.lower)
+            c.lower, c.upper = (c.lower + least, c.upper) if -f / e == c.lower else (c.lower, c.upper - least)
         if c.data_type in FLOATS:  # 3.4028235E+38 in an A2L is more than a float can hold
             with np.errstate(over="ignore"):
                 ends = np.sort(c.conversion.phys(np.array([-1.0, 1.0]) * float(np.finfo(FLOATS[c.data_type]).max))) if not c.conversion.c[2] else (-np.inf, np.inf)
@@ -1473,19 +1477,19 @@ def standard_errors(batch, tables, free, p, lower, upper, pull=0.0):
     quarters = np.zeros((4 * recordings, len(free)))
     H, _, noise = batch.normal(tables, free, p, lower, upper, quarters)
     no_slope = np.diag(H) == 0
-    def directions(H):
-        scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
-        size, direction = np.linalg.eigh(H / np.outer(scale, scale))
-        return scale, size, direction, size > 1e-9 * size.max()
-
-    scale, size, direction, sure = directions(H)
-    # The pull settles how a helper cell and its neighbour share a value. It says nothing about a table that trades off
-    # against an offset or a gain, although the start value of one such cell would seem to pin them all.
-    names = np.array([n for n, _ in free])
+    # The pull only settles how a helper cell and the cells beside it share what they are seen together with: one up, the
+    # others down. The start value of one such cell must not seem to pin a whole table, or a table and an offset.
     pull = np.broadcast_to(pull, len(free))
-    trades = [set(names[members]) for members in ((np.abs(direction[:, ~sure]) > 1e-3) & ~no_slope[:, None]).T if (pull[members] > 0).any()]
-    if (pull > 0).any() and all(len(tables) == 1 for tables in trades):
-        scale, size, direction, sure = directions(H + np.diag(pull))
+    for h in np.flatnonzero((pull > 0) & ~no_slope):
+        near = [k for k, (name, index) in enumerate(free) if k != h and name == free[h][0] and not no_slope[k] and np.abs(np.subtract(index, free[h][1])).max(initial=0) <= 1]
+        if near:
+            root = np.sqrt(np.diag(H)[near])
+            follow = -np.linalg.lstsq(H[np.ix_(near, near)] / np.outer(root, root), H[near, h] / root, rcond=1e-9)[0] / root  # when the helper cell goes up by 1
+            if follow.sum() < 0 and H[h, h] + H[h, near] @ follow < 1e-4 * H[h, h]:
+                H = H + np.diag(np.where(np.arange(len(free)) == h, pull, 0))
+    scale = np.sqrt(np.maximum(np.diag(H), 1e-300))
+    size, direction = np.linalg.eigh(H / np.outer(scale, scale))
+    sure = size > 1e-9 * size.max()
     inverse = direction[:, sure] / size[sure] @ direction[:, sure].T
     spread = lambda blocks: np.sqrt((((blocks / scale) @ inverse) ** 2).sum(0) * len(blocks) / max(len(blocks) - 1, 1)) / scale
     sigma = np.maximum(spread(quarters), spread(quarters.reshape(recordings, 4, -1).sum(1)))
@@ -2238,7 +2242,7 @@ def report(job, r, dcm):
         span = f"{w['signal']} {w['from']:.6g}" + (f" to {w['to']:.6g}" if w["to"] > w["from"] else "")
         if w["share"] < 0.01:
             weak.append(f"- {span}: " + (f"only {percent(w['share'])} of the data" if w["share"] else "no data"))
-        weak += [f"- {span}: {o} RMSE {e:.3g} {compare[o]['unit']}, above the tolerance of {compare[o]['tolerance']:g}" for o, e in w["rmse"].items()]
+        weak += [f"- {span}: {o} cross-validated RMSE {e:.3g} {compare[o]['unit']}, above the tolerance of {compare[o]['tolerance']:g}" for o, e in w["rmse"].items()]
     weak += [f"- {s}: the held-out recordings have {', '.join(f'{v:.10g}' for v in new[:5])}{', …' if len(new) > 5 else ''}, which no recording of the fit has" for s, new in r["new_states"].items()]
     lines += weak or ["No weak spot found in the ranges the recordings cover."]
     lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
