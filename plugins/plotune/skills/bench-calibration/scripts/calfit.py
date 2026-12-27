@@ -970,10 +970,11 @@ class Batch:
         return (4 * self.owner[0] + within)[at:at + columns]
 
     def normal(self, tables, free, p, lower, upper, blocks=None):
-        """Gauss-Newton matrix and gradient from finite differences, all parameters in one run.
+        """Gauss-Newton matrix and gradient from finite differences, all parameters in one run, and [output, parameter]: how
+        much of the matrix's diagonal comes from each output.
 
         `blocks`, an array of (4 * recordings, parameters), collects the gradient of each quarter recording. Then the third
-        result is not the error, but the matrix with every output weighted by the size of its own errors."""
+        result is the matrix with every output weighted by the size of its own errors."""
         h = self._steps(tables, free, p, lower, upper)
         n = len(free)
         if blocks is not None:
@@ -995,7 +996,7 @@ class Batch:
             r = np.where(ok, (y[:, 0] - m) / self.tolerance[:, None], 0.0)
             J = np.where(ok[:, None], (y[:, 1:] - y[:, :1]) / self.tolerance[:, None, None], 0.0) / h[None, :, None]
             if blocks is None:
-                total += float((r * r).sum())
+                total = total + (J * J).sum(2)
             else:
                 noisy = (J * weight).transpose(1, 0, 2).reshape(n, -1)
                 total = total + noisy @ noisy.T
@@ -1456,11 +1457,11 @@ def settle(batch, tables, free, p, lower, upper, helpers):
     size = np.maximum(np.maximum(np.abs(old), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free]), 1e-3 * np.minimum(upper - lower, 1.0))
     pull = np.where([cell in helpers for cell in free], 1e-6 * batch.compared / size ** 2, 0.0)
     if pull.any():
-        H, _, now = batch.normal(tables, free, p, lower, upper)
+        H, _, _ = batch.normal(tables, free, p, lower, upper)
         scale = np.sqrt(np.maximum(np.diag(H) + pull, 1e-300))
         change = np.linalg.lstsq((H + np.diag(pull)) / np.outer(scale, scale), pull * (np.clip(old, lower, upper) - p) / scale, rcond=1e-14)[0] / scale
         tries = np.clip(p + np.array([1, 0.5, 0.1])[:, None] * change, lower, upper)
-        good = batch.errors(Cal(tables, free, tries)) <= now * (1 + 1e-3)
+        good = batch.errors(Cal(tables, free, tries)) <= batch.errors(Cal(tables, free, p[None])) * (1 + 1e-3)
         p = tries[good.argmax()] if good.any() else p
     return p, pull
 
@@ -1633,14 +1634,15 @@ def bounds(batch, tables, free, p, lower, upper, old):
     One of those goes back to its start value where the data allows that. Also returns the masks of them, and how uncertain a
     value next to a limit is at least: the data may allow everything up to there."""
     size = quarter = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
-    H, _, now = batch.normal(tables, free, p, lower, upper)
-    with np.errstate(divide="ignore"):  # a quarter of a value near 0 is nothing: at least what the slope says must show
-        shows = 9 * np.sqrt(now / batch.compared / np.diag(H))
+    # Every output by itself: the errors of a poor one must not hide what a good one says.
+    noise = batch.errors(Cal(tables, free, p[None]), True) / batch.counts[:, None]
+    _, _, seen = batch.normal(tables, free, p, lower, upper)
+    # A quarter of a value near 0 is nothing: at least what the slope says must show.
+    shows = (9 * np.sqrt(np.divide(noise, seen, out=np.full(seen.shape, np.inf), where=seen > 0))).min(0)
     size = np.where(np.isfinite(shows), np.maximum(size, shows), size)
     tries = np.clip(np.concatenate([p[None], p + np.diag(size), p - np.diag(size)]), lower, upper)
-    # Every output by itself: the errors of a poor one must not hide what a good one says.
     errors = batch.errors(Cal(tables, free, tries), True)
-    slack = 9 * errors[:, :1] / batch.counts[:, None] + 1e-9 * batch.compared
+    slack = 9 * noise + 1e-9 * batch.compared
     moved = np.abs(tries[1:] - p).max(1).reshape(2, -1)
     room, whole, same = moved > 0.5 * quarter, moved > 0.999 * size, (errors[:, 1:] <= errors[:, :1] + slack).all(0).reshape(2, -1)
     flat = (room & whole & same).any(0) | (room.any(0) & same.all(0))  # a step cut short by a limit says nothing about the other side

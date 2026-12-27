@@ -1480,6 +1480,17 @@ class CalfitTest(unittest.TestCase):
             self.assertEqual(code, 0, out)
             np.testing.assert_allclose(self.result()["values"]["C_CURVE"]["value"], [110, 110, 77, 33], atol=2)
 
+    def test_a_value_seen_only_by_a_slow_output_keeps_its_own_uncertainty(self):
+        def make(k):
+            x = np.repeat(self.random.uniform(0, 30, 60), 50)
+            return dict(time=np.arange(3000.0), x=x, n=x, z=2 * x + self.random.normal(0, 0.05, 3000),
+                        p=np.where(np.arange(3000) % 10 == 0, 0.5 * x + 0.25 + self.random.normal(0, 1, 3000), np.nan))
+        for _ in range(4):
+            v = self.limit_job('{"z": cal["C_C"] * u["x"], "p": cal["C_LIMIT"] + 0.5 * u["x"]}', make,
+                               [{"name": "C_C", "start": 1.8}, {"name": "C_LIMIT", "start": 0.1}],
+                               {"z": {"channel": "z", "tolerance": 0.5}, "p": {"channel": "p", "tolerance": 5}}, a2l=("0 3 READ_ONLY", "-50 50"))["C_LIMIT"]
+            self.assertLess(v["plus_minus"][0], 0.15)
+
     def test_a_step_to_the_edge_of_instability_is_taken_back(self):
         class Edge:  # beside the lower limit the error is a number, but not one step further
             outputs, compared = ["y"], 100
