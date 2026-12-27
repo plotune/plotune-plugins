@@ -1262,8 +1262,31 @@ class CalfitTest(unittest.TestCase):
         code, out = self.run_tool("check", job)
         self.assertEqual(code, 0, out)
         report = (self.dir / "calibration" / "report.md").read_text(encoding="utf-8")
-        self.assertIn("n 1, 2, 4, 5", report)
-        self.assertRegex(report, r"\| n \d+(\.\d+)?%")
+        self.assertIn("n: the held-out recordings have 3, which no recording of the fit has", report)
+
+    def test_a_table_read_only_in_start_is_fitted(self):
+        for k in range(9):
+            n = np.full(300, self.random.uniform(0, 100))
+            x = self.random.normal(0, 1, 300)
+            z = np.interp(n, [0, 50, 100], [10, 40, 50]) + np.append(0, np.cumsum(x)[:-1]) / 20 + self.random.normal(0, 0.1, 300)
+            self.csv(f"r{k}.csv", time=np.arange(300.0), x=x, n=n, z=z)
+        (self.dir / "ecu.a2l").write_text(A2L, encoding="utf-8")
+        job = self.job("def start(u, m, cal):\n    return {'s': cal.curve('C_CURVE', u['n'])}\ndef step(u, x, cal, dt):\n    return {'s': x['s'] + u['x'] / cal['C_C']}, {'z': x['s']}\n",
+                       step_s=1.0, signals={"x": "x", "n": "n"}, check="r8.csv", compare={"z": {"channel": "z", "tolerance": 1}},
+                       fit=[{"name": "C_CURVE", "x": [0, 50, 100], "start": 20}, {"name": "C_C", "start": 10}])
+        code, out = self.run_tool("fit", job, "--quick")
+        self.assertEqual(code, 0, out)
+        v = self.result()["values"]
+        np.testing.assert_allclose(v["C_CURVE"]["value"], [10, 40, 50], atol=0.3)
+        self.assertNotIn("kept", v["C_CURVE"]["flag"])
+
+    def test_the_edge_of_where_the_model_has_a_number(self):
+        def make(k):
+            x = np.maximum(self.random.uniform(1, 12, 400), 2)
+            return dict(time=np.arange(400.0), x=x, n=x, z=5 * np.sqrt(x - 2) + self.random.normal(0, 0.2, 400))
+        v = self.limit_job('{"z": cal["C_C"] * np.sqrt(u["x"] - cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 2}, {"name": "C_LIMIT", "start": 0}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertAlmostEqual(v["C_C"]["value"][0], 5, delta=0.05)
+        self.assertAlmostEqual(v["C_LIMIT"]["value"][0], 2, delta=0.05)
 
     def test_a_date_in_the_time_column_is_named(self):
         (self.dir / "d.csv").write_text("time;a\n01.02.2024 12:00:00;0,5\n01.02.2024 12:00:01;0,6\n")

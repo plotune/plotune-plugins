@@ -621,7 +621,9 @@ def load_recording(path, job):
             parts.append({"name": part, "file": name, "t": grid[i:stop],
                           "u": {k: v[i:stop] for k, v in u.items()}, "m": {k: v[i:stop] for k, v in m.items()}})
     if not parts:
-        raise JobError(f"{path}: no stretch of 10 steps where all signals are present; a larger max_gap_s bridges pauses between samples")
+        gone, rare = max((float(np.mean(np.isnan(v))), signals[k]["channel"]) for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items())
+        raise JobError(f"{path}: no stretch of 10 steps where all signals are present; {rare} is missing most, in {100 * gone:.0f}% of the time. "
+                       "If it is logged only once or on change, give it \"hold\": true; a larger max_gap_s bridges pauses between samples")
     kept = sum(int(np.all([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
     for p in parts:
         at = np.searchsorted(grid, p["t"][0])
@@ -830,10 +832,18 @@ class Batch:
         except ValueError as exc:
             raise JobError(f"the model returns a wrong shape ({exc}); use only elementwise numpy operations") from exc
 
-    def run(self, cal, pin=None):
+    def _begin(self, cal):
+        """The state of every recording part before its first step. A lookup here counts for the whole part."""
+        first = {o: np.array([p["start"][o] for p in self.parts])[None] for o in self.outputs}
+        cal.columns, cal.measured = len(self.parts), self.lengths
+        state = self._call(self.model.start, {k: v[None, :self.at[1]] for k, v in self.u.items()}, first, cal)
+        cal.measured = None
+        return {k: np.broadcast_to(v, (len(cal.rows), len(self.parts))) for k, v in state.items() for v in [np.asarray(v)]}
+
+    def run(self, cal, pin=None, state=None):
         """Yields (outputs[output, candidate, column], measured[output, column], where).
 
-        `pin` is called with every new state; then all candidates go on with the state of the first."""
+        `pin` is called with every new state; then all candidates go on with the state of the first. `state`: begin with this one."""
         rows = len(cal.rows)
         with np.errstate(all="ignore"):
             if not self.dynamic:
@@ -847,10 +857,7 @@ class Batch:
                     cal.columns, cal.measured = m.shape[1], np.isfinite(m).any(0)
                     yield self._checked(self._call(self.model.predict, u, cal), rows, m.shape[1]), m, a
                 return
-            first = {o: np.array([p["start"][o] for p in self.parts])[None] for o in self.outputs}
-            cal.columns = len(self.parts)
-            state = self._call(self.model.start, {k: v[None, :self.at[1]] for k, v in self.u.items()}, first, cal)
-            state = {k: np.broadcast_to(v, (rows, len(self.parts))) for k, v in state.items() for v in [np.asarray(v)]}
+            state = state or self._begin(cal)
             alive = len(self.parts)
             for t in range(self.lengths[0]):
                 while self.lengths[alive - 1] <= t:
@@ -906,7 +913,19 @@ class Batch:
             owner = self.owner[0][:m.shape[1]] if self.dynamic else self.owner[0][at:at + m.shape[1]]
             count += np.logical_or.reduce(changed).astype(float) @ np.eye(self.owner[1])[owner]
             changed.clear()
-        return count
+        if not self.dynamic:
+            return count
+        with np.errstate(all="ignore"):
+            begun = self._begin(cal)
+            if not any(differs(np.asarray(v, float)).any() for v in begun.values()):
+                return count
+            # A table read in `start` changes everything after it, for as long as at least 1% of its effect is left.
+            most, later, base = 0.0, np.zeros_like(count), Cal(tables, cells, np.repeat(p[None], len(cells) + 1, 0))
+            for y, m, _ in self.run(base, state=begun):
+                effect = np.where(np.isfinite(m)[:, None], np.nan_to_num(np.abs(y[:, 1:] - y[:, :1])), 0.0)
+                most = np.maximum(effect, most[..., :m.shape[1]] if np.ndim(most) else 0.0)
+                later += ((effect > 0.01 * most) & (effect > 1e-12 * np.abs(y[:, :1]))).any(0) @ np.eye(self.owner[1])[self.owner[0][:m.shape[1]]]
+        return np.maximum(count, later)
 
     def block(self, at, columns):
         """Which quarter of which recording the given samples are in."""
@@ -989,7 +1008,8 @@ class Batch:
         usual = h.copy()
         signed = lambda h, k: np.where(p[k] + h > upper[k], -h, h)
         every = np.arange(len(p))
-        unseen = every[self._effect(tables, free, p, every, signed(h, every)) < 1e-9]
+        first = self._effect(tables, free, p, every, signed(h, every))
+        unseen, lost = every[first < 1e-9], every[~np.isfinite(first)]
         if len(unseen):
             wider = np.minimum(h[unseen] * 100.0 ** np.arange(1, 11)[:, None], np.maximum(h[unseen], 0.01 * (upper - lower)[unseen]))
             effect = self._effect(tables, free, p, np.tile(unseen, 10), signed(wider, unseen).ravel()).reshape(10, -1)
@@ -997,7 +1017,11 @@ class Batch:
             h[unseen] = np.where(seen.any(0), wider[seen.argmax(0), np.arange(len(unseen))], h[unseen])
         coarse = np.array([cell in self.jumpy for cell in free], bool)
         h = np.where(coarse, np.maximum(h, np.minimum(1000 * usual, 0.1 * (upper - lower))), h)
-        return signed(h, every)
+        h = signed(h, every)
+        if len(lost):  # just beside this value the model gives no number, as in sqrt(p - p0): step to the other side
+            back = lost[(p - h >= lower)[lost] & (p - h <= upper)[lost] & np.isfinite(self._effect(tables, free, p, lost, -h[lost]))]
+            h[back] *= -1
+        return h
 
     def predict(self, cal):
         """{part name: {output: values}} for the first candidate."""
@@ -1862,7 +1886,8 @@ def command_fit(args):
               "check_recordings": [Path(f).name for f in job.check_files],
               "seconds": float(sum(len(p["t"]) for p in all_parts) * job.j["step_s"]),
               "today": score(all_parts, today, compare), "fit": score(all_parts, whole["predicted"], compare),
-              "states": {s: np.unique(np.concatenate([p["u"][s] for p in all_parts])).tolist() for s, how in job.j["signals"].items() if how.get("hold")},
+              "states": {s: seen.tolist() for s, how in job.j["signals"].items() if how.get("hold")
+                         for seen in [np.unique(np.concatenate([p["u"][s] for p in all_parts]))] if len(seen) <= 20 and np.all(seen == np.rint(seen))},
               "range": {s: [float(min(p["u"][s].min() for p in all_parts)), float(max(p["u"][s].max() for p in all_parts))]
                         for s in job.j["signals"]}, "values": {}}
     if parts:
@@ -1966,10 +1991,11 @@ def command_check(args):
     result["looks"] = max(len(looks[job.hash[f]]) for f in job.check_files)
     result["recordings"] = []
     for p in parts:
-        outside = {s: float(np.mean((p["u"][s] < lo) | (p["u"][s] > hi))) for s, (lo, hi) in result["range"].items()}
-        outside.update({s: float(np.mean(~np.isin(p["u"][s], seen))) for s, seen in result["states"].items() if len(seen) <= 20})
+        outside = {s: float(np.mean((p["u"][s] < lo - 1e-6 * abs(lo)) | (p["u"][s] > hi + 1e-6 * abs(hi)))) for s, (lo, hi) in result["range"].items()}
         result["recordings"].append({"name": p["name"], "seconds": float(len(p["t"]) * job.j["step_s"]), "scores": score([p], now, compare, True),
                                      "outside": {s: v for s, v in outside.items() if v > 0}})
+    result["new_states"] = {s: new.tolist() for s, seen in result["states"].items()
+                            for new in [np.setdiff1d(np.concatenate([p["u"][s] for p in parts]), seen)] if len(new)}
     failed = []
     if overall(result["check"], compare) >= overall(result["check_today"], compare):
         failed.append("the fitted values are not better than the start values on the held-out recordings")
@@ -2057,7 +2083,7 @@ def report(job, r, dcm):
         lines.append(row(p["name"], duration(p['seconds']), *cells, ", ".join(f"{s} {percent(v)}" for s, v in p["outside"].items()) or "no"))
     lines += ["", "## Where not to rely on it", ""]
     weak = []
-    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
+    words = {"kept": "less data than 20 samples right at this point, or only one recording, depends on it; start value kept. If it is a limit, other values may have taken over its part", "unsettled": "not settled: ± is more than a quarter of the value (near 0, of a tenth of the table's mean) or half of its limits, because recordings disagree, values trade off, the data only says at least or at most this, or the value is about 0", "at limit": "at its limit: the model may be missing something",
              "no effect": "no effect: no output reacts to this value where it stands, such as a limit that is never reached; other values may have taken over its part",
              "not smooth": "not smooth: the model switches or rounds here, so the search may have stopped at a wrong value and ± is too small",
              "not cross-checked": "too little data once some recordings are left out, so it was not checked against other recordings"}
@@ -2065,14 +2091,14 @@ def report(job, r, dcm):
         size = np.asarray(r["values"][name]["flag"], object).size
         weak += [f"- `{name}`: {f'{n} of {size} cells ' if size > 1 else ''}{words[flag]}" for flag, n in c.items()]
     for w in r["weak_ranges"]:
-        span = f"{w['signal']} {w['from']:.4g}" + (f" to {w['to']:.4g}" if w["to"] > w["from"] else "")
+        span = f"{w['signal']} {w['from']:.6g}" + (f" to {w['to']:.6g}" if w["to"] > w["from"] else "")
         if w["share"] < 0.01:
             weak.append(f"- {span}: " + (f"only {percent(w['share'])} of the data" if w["share"] else "no data"))
         weak += [f"- {span}: {o} RMSE {e:.3g} {compare[o]['unit']}, above the tolerance of {compare[o]['tolerance']:g}" for o, e in w["rmse"].items()]
+    weak += [f"- {s}: the held-out recordings have {', '.join(f'{v:.10g}' for v in new[:5])}{', …' if len(new) > 5 else ''}, which no recording of the fit has" for s, new in r["new_states"].items()]
     lines += weak or ["No weak spot found in the ranges the recordings cover."]
-    lines += ["", "Outside the ranges and states below there is no data, and the values say nothing about it: "
-              + ", ".join(f"{s} " + (", ".join(f"{v:.4g}" for v in r["states"][s]) if len(r["states"].get(s, [])) in range(1, 21) else f"{a:.4g} to {b:.4g}")
-                          for s, (a, b) in r["range"].items()) + ".", ""]
+    lines += ["", "Outside the ranges below there is no data, and the values say nothing about it: "
+              + ", ".join(f"{s} {a:.6g} to {b:.6g}" for s, (a, b) in r["range"].items()) + ".", ""]
     lines += [f"- {n}" for n in r["notes"]]
     lines += ["", "## Values", "", "± is how far the value moves when a part of the recordings is left out, or twice its standard error, whichever is larger. For a value stored as an integer it is at least half a raw step, and for one that makes up for the rounding of another at least that shift; rounding alone does not mark it as not settled.", ""]
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
