@@ -1100,7 +1100,8 @@ def bounded_step(H, g, damping, moves, low, high, again):
 def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS):
     """Levenberg-Marquardt inside the limits. Returns the values, and whether the search came to an end."""
     p, damping, small = start.copy(), 1e-2, 0
-    earlier = p  # the values two steps ago
+    earlier = last = p  # the values two steps ago, and one
+    low, high, backs = lower, upper, 0
     best = float(batch.errors(Cal(tables, free, p[None]))[0])
     if not np.isfinite(best):
         for name, predicted in batch.predict(Cal(tables, free, p[None])).items():
@@ -1110,10 +1111,17 @@ def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS)
                 if len(lost):
                     raise JobError(f"the model gives no finite result with the start values: no {o} in {part['file']} at {part['t'][lost[0]]:.10g} s")
         raise JobError("the model gives no finite result with the start values")
+    named = lambda mask: ", ".join(f"{n}{list(i) if tables[n]['kind'] != 'VALUE' else ''} = {v:.6g}" for (n, i), v, yes in zip(free, p, mask) if yes)
     for iteration in range(most):
         H, g, _ = batch.normal(tables, free, p, lower, upper)
-        if not np.isfinite(H).all():
-            raise JobError("the model became unstable during the fit; tighten min and max")
+        if not np.isfinite(H).all():  # beside this point the model gives no number: back, and only half as far this time
+            moved, backs = p != last, backs + 1
+            if not moved.any() or backs > 10:
+                raise JobError(f"the model gives no finite result right beside {named(~np.isfinite(np.diag(H)))}; tighten min and max")
+            near = moved & ~np.isfinite(np.diag(H)) if (moved & ~np.isfinite(np.diag(H))).any() else moved
+            low, high = np.where(near & (p < last), (p + last) / 2, lower), np.where(near & (p > last), (p + last) / 2, upper)
+            p, best = last, before
+            continue
         # Judged by itself, over its whole range: a value that starts at 0 next to a much stronger one still has to move.
         moves = (np.diag(H) * (upper - lower) ** 2 > 1e-12 * batch.compared / len(batch.outputs)) & ~((p <= lower) & (g > 0)) & ~((p >= upper) & (g < 0))
         if not moves.any():
@@ -1122,7 +1130,7 @@ def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS)
         for _ in range(3):
             tries = damping * np.array([0.03, 1.0, 30.0, 1000.0])
             tries = np.concatenate([tries, tries])  # neither way of meeting a limit is always the better one
-            candidates = np.stack([p + bounded_step(H, g, d, moves, lower - p, upper - p, k >= len(tries) // 2)
+            candidates = np.stack([p + bounded_step(H, g, d, moves, low - p, high - p, k >= len(tries) // 2)
                                    for k, d in enumerate(tries)])
             errors = batch.errors(Cal(tables, free, candidates))
             k = int(np.argmin(errors))
@@ -1132,7 +1140,7 @@ def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS)
             damping *= 1000
         if improved:  # where the model is far from linear in its values the step is too short: try going further
             # In a narrow valley the steps go from side to side, and two of them together point along it.
-            further = np.clip(np.concatenate([p + np.outer([0.5, 1, 2, 4, 8, 16, 32], p - last), p + np.outer([1, 3, 10, 30, 100], p - earlier)]), lower, upper)
+            further = np.clip(np.concatenate([p + np.outer([0.5, 1, 2, 4, 8, 16, 32], p - last), p + np.outer([1, 3, 10, 30, 100], p - earlier)]), low, high)
             errors = batch.errors(Cal(tables, free, further))
             k = int(np.argmin(errors))
             if errors[k] < best:
@@ -1143,6 +1151,7 @@ def fit(batch, tables, free, start, lower, upper, log=None, most=MAX_ITERATIONS)
             promised = -(2 * g @ step + step @ H @ step) / before
             done = best > before * (1 - 1e-5) or best > before * (1 - 1e-3) and promised < max(0.1 / batch.compared, 1e-5)
             small = small + 1 if done else 0
+        low, high = lower, upper
         if log:
             log(f"  step {iteration + 1}: error {np.sqrt(best / batch.compared):.4f} tolerances (rms)")
         if not improved or small >= 2:
@@ -1623,15 +1632,14 @@ def bounds(batch, tables, free, p, lower, upper, old):
     moved = np.abs(tries[1:] - p).max(1).reshape(2, -1)
     room, whole, same = moved > 0.5 * quarter, moved > 0.999 * size, (errors[1:] <= errors[0] + slack).reshape(2, -1)
     flat = (room & whole & same).any(0) | (room.any(0) & same.all(0))  # a step cut short by a limit says nothing about the other side
-    # A limit that is never reached costs the same from some point up to its end. Errors that last for seconds say less than
-    # as many separate ones, so there a larger rise can be chance.
-    rise = errors[1:].reshape(2, -1) - errors[0]
-    side, k = np.nonzero(whole & ~flat & (rise > slack) & (rise < 0.05 * errors[0]))
+    # Behind a limit the error hardly rises all the way to the end of the range. Errors that last for seconds say less than as
+    # many separate ones, so there a larger rise can be chance.
+    side, k = np.nonzero(whole & ~flat)
     if len(k):
         ends = np.repeat(p[None], len(k), 0)
         ends[np.arange(len(k)), k] = np.where(side == 0, upper[k], lower[k])
-        level = np.abs(batch.errors(Cal(tables, free, ends)) - errors[0] - rise[side, k]) <= 1e-9 * errors[0]
-        flat[k[level & (rise[side, k] <= slack * batch.lasting(Cal(tables, free, p[None])))]] = True
+        rise = batch.errors(Cal(tables, free, ends)) - errors[0]
+        flat[k[rise <= slack * batch.lasting(Cal(tables, free, p[None]))]] = True
     beside = np.where(same & ~whole, moved / 2, 0).max(0)
     p, now = p.copy(), errors[0]
     for k in np.flatnonzero(flat & (p != old)):

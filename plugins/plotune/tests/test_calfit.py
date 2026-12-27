@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import time
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -1426,6 +1427,37 @@ class CalfitTest(unittest.TestCase):
                                [{"name": "C_CURVE", "x": [0, 50, 100], "start": start}, {"name": "C_LIMIT", "start": start}, {"name": "C_C", "start": 2}], {"z": {"channel": "z", "tolerance": 60}}, curve="0 400")
             np.testing.assert_allclose([*v["C_CURVE"]["value"][:2], v["C_LIMIT"]["value"][0]], [50, 200, 220], atol=1)
             self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
+
+    def test_a_map_cell_behind_a_clamp_is_marked_although_the_error_lasts(self):
+        def make(k):
+            x, n = (np.interp(np.arange(1000), np.arange(0, 1100, 40), self.random.uniform(0, 30, 28)) for _ in range(2))
+            error = np.zeros(1000)
+            for i in range(1, 1000):
+                error[i] = 0.97 * error[i - 1] + self.random.normal(0, 0.25)
+            return dict(time=np.arange(1000.0), x=x, n=n, z=np.maximum(60 - 6 * np.maximum(n, x), 0) + error)
+        for _ in range(8):
+            v = self.limit_job('{"z": np.maximum(cal.curve("C_CURVE", np.maximum(u["n"], u["x"])), 0)}', make,
+                               [{"name": "C_CURVE", "x": X, "start": 20}], {"z": {"channel": "z", "tolerance": 1}}, curve="-300 300")["C_CURVE"]
+            for value, flag, x in zip(v["value"], v["flag"], X):
+                self.assertTrue(flag or abs(value - (60 - 6 * x)) < 5, v)
+
+    def test_a_step_to_the_edge_of_instability_is_taken_back(self):
+        class Edge:  # beside the lower limit the error is a number, but not one step further
+            outputs, compared = ["y"], 100
+            def errors(self, cal, by_output=False):
+                v = cal.p[:, 0]
+                return np.where(v <= 0.1, 500, (v - 0.5) ** 2 * 100 + 1)
+            def normal(self, tables, free, p, lower, upper):
+                if p[0] <= 0.1:
+                    return np.full((1, 1), np.inf), np.zeros(1), 0.0
+                return np.array([[100.0]]), np.array([100 * (p[0] - 0.5)]), 0.0
+        old, calfit.Cal = calfit.Cal, lambda tables, free, p: types.SimpleNamespace(p=p)
+        try:
+            p, ended = calfit.fit(Edge(), {"A": {"kind": "VALUE"}}, [("A", ())], np.array([4.0]), np.array([0.1]), np.array([9.0]))
+        finally:
+            calfit.Cal = old
+        self.assertAlmostEqual(p[0], 0.5, places=3)
+        self.assertTrue(ended)
 
     def test_a_cell_above_a_limit_is_marked_although_the_error_lasts(self):
         def make(k):
