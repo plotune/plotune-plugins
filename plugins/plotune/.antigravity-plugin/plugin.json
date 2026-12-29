@@ -1,0 +1,32 @@
+{
+  "name": "plotune",
+  "displayName": "Plotune",
+  "version": "0.3.1",
+  "description": "Plotune through one connection (mcp.plotune.net): requirements (RMS), event history (Stream), cloud Nexus sessions and project files (Files), with orientation skills and the Plotune requirements-engineering skills.",
+  "author": {
+    "name": "Plotune",
+    "url": "https://www.plotune.net"
+  },
+  "homepage": "https://www.plotune.net/docs/mcp",
+  "repository": "https://github.com/plotune/plotune-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "plotune",
+    "mcp",
+    "requirements",
+    "rms",
+    "stream",
+    "events",
+    "analytics",
+    "nexus",
+    "hardware-in-the-loop",
+    "automotive",
+    "traceability"
+  ],
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Show the requirements in Draft for my Plotune project.",
+    "Summarize test failures in Stream from the last 7 days.",
+    "Which Nexus Edges are online right now?"
+  ]
+}

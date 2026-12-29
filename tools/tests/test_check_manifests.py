@@ -450,6 +450,22 @@ class CheckManifestsTest(unittest.TestCase):
         self.edit_openai(lambda d: self.oai(d).update(hooks="./hooks/hooks.json"))
         self.assertOneError("hooks")
 
+    def test_antigravity_manifest_version_and_mcp_config_checked(self):
+        ag = self.root / "plugins/demo/.antigravity-plugin/plugin.json"
+        dump(ag, {"name": "demo", "version": "0.9.0", "license": "Apache-2.0",
+                  "homepage": "https://example.test", "repository": "https://example.test"})
+        self.assertOneError(".antigravity-plugin/plugin.json")
+        dump(ag, {"name": "demo", "version": "1.0.0", "license": "Apache-2.0",
+                  "homepage": "https://example.test", "repository": "https://example.test"})
+        dump(self.root / "plugins/demo/.mcp.json",
+             {"mcpServers": {"demo": {"type": "http", "url": "https://a.example/mcp"}}})
+        dump(self.root / "plugins/demo/mcp_config.json",
+             {"mcpServers": {"demo": {"serverUrl": "https://b.example/mcp"}}})
+        self.assertOneError("mcp_config.json")
+        dump(self.root / "plugins/demo/mcp_config.json",
+             {"mcpServers": {"demo": {"serverUrl": "https://a.example/mcp"}}})
+        self.assertEqual(check_manifests.check(self.root), [])
+
     def test_real_repo_tree_passes(self):
         self.assertEqual(check_manifests.check(REPO_ROOT), [])
 
