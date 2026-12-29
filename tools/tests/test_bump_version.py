@@ -106,6 +106,13 @@ class BumpVersionTest(unittest.TestCase):
                 data = json.loads((root / "plugins/demo" / rel).read_text(encoding="utf-8"))
                 self.assertEqual(data["version"], "1.1.0")
 
+    def test_also_bumps_antigravity_manifest_when_present(self):
+        ag = self.root / "plugins/demo/.antigravity-plugin/plugin.json"
+        ag.parent.mkdir(parents=True, exist_ok=True)
+        ag.write_text('{"name": "demo", "version": "1.0.0"}\n', encoding="utf-8")
+        bump_version.bump(self.root, "demo", "1.1.0")
+        self.assertEqual(json.loads(ag.read_text(encoding="utf-8"))["version"], "1.1.0")
+
     def test_main_returns_nonzero_on_error(self):
         self.assertEqual(bump_version.main(["demo", "1.0.0", "--root", str(self.root)]), 1)
         self.assertEqual(bump_version.main(["demo", "1.2.0", "--root", str(self.root)]), 0)

@@ -36,7 +36,7 @@ import check_manifests  # noqa: E402
 MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 OPENAI_MANIFEST = check_manifests.OPENAI_MANIFEST
 EXCLUDED_TOP = {"hooks", "evals", "tests", "node_modules", "dist", "index.js", "package.json",
-                "README.md", "CHANGELOG.md", "mcp.json", ".mcp.json", "plugin.json"}
+                "README.md", "CHANGELOG.md", "mcp.json", ".mcp.json", "mcp_config.json", "plugin.json"}
 EXCLUDED_ANYWHERE = {"__pycache__", ".DS_Store"}
 SECRET_NAMES = re.compile(r"(^\.env($|\.)|\.(pem|key|p12|pfx)$|^id_(rsa|ed25519|ecdsa)|^credentials(\.|$))", re.I)
 SECRET_CONTENT = re.compile(

@@ -8,7 +8,7 @@ Connects your agent to Plotune through **one** MCP server, the Plotune gateway (
 /plugin install plotune@plotune-plugins
 ```
 
-Or see the [marketplace README](../../README.md) for Claude Code, Copilot CLI, Codex, Cursor and OpenCode. The MCP server is registered by the plugin's `.mcp.json` (`mcp.json` for Cursor); sign in through the OAuth prompt on first use. The URL is the same for everyone, unlike `plotune-nexus`, which connects to your own device.
+Or see the [marketplace README](../../README.md) for Claude Code, Copilot CLI, Codex, Cursor, Antigravity and OpenCode. The MCP server is registered by the plugin's `.mcp.json` (`mcp.json` for Cursor, `mcp_config.json` for Antigravity); sign in through the OAuth prompt on first use. The URL is the same for everyone, unlike `plotune-nexus`, which connects to your own device.
 
 ## What the connector's tools can do
 

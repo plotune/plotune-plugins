@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_version_bumps import parse_version  # noqa: E402
 
 VERSION_FILES = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
-                 ".cursor-plugin/plugin.json", "package.json")
+                 ".cursor-plugin/plugin.json", ".antigravity-plugin/plugin.json", "package.json")
 _VERSION_FIELD = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 
 

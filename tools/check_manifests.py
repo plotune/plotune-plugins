@@ -27,6 +27,7 @@ from pathlib import Path
 CLAUDE_MANIFEST = ".claude-plugin/plugin.json"
 CODEX_MANIFEST = ".codex-plugin/plugin.json"
 CURSOR_MANIFEST = ".cursor-plugin/plugin.json"
+ANTIGRAVITY_MANIFEST = ".antigravity-plugin/plugin.json"
 PACKAGE_JSON = "package.json"
 OPENAI_MANIFEST = ".openai-plugin/plugin.json"
 OPENAI_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
@@ -292,11 +293,12 @@ def check(root: Path) -> list:
         claude = _load(pdir / CLAUDE_MANIFEST, root, errors)
         codex = _load(pdir / CODEX_MANIFEST, root, errors)
         cursor = _load(pdir / CURSOR_MANIFEST, root, errors, required=False)
+        antigravity = _load(pdir / ANTIGRAVITY_MANIFEST, root, errors, required=False)
         package = _load(pdir / PACKAGE_JSON, root, errors, required=False)
 
         names = {}
         for label, manifest, rel in (("claude", claude, CLAUDE_MANIFEST), ("codex", codex, CODEX_MANIFEST),
-                                     ("cursor", cursor, CURSOR_MANIFEST)):
+                                     ("cursor", cursor, CURSOR_MANIFEST), ("antigravity", antigravity, ANTIGRAVITY_MANIFEST)):
             if manifest is not None:
                 names[label] = _name(manifest.get("name"), f"plugins/{pdir.name}/{rel}", errors)
                 _check_manifest_content(rel, manifest, pdir, root, errors)
@@ -306,7 +308,7 @@ def check(root: Path) -> list:
         if claude is not None and names.get("claude"):
             versions[pdir.name] = claude.get("version")
             for label, other, rel in (("codex", codex, CODEX_MANIFEST), ("cursor", cursor, CURSOR_MANIFEST),
-                                      ("package.json", package, PACKAGE_JSON)):
+                                      ("antigravity", antigravity, ANTIGRAVITY_MANIFEST), ("package.json", package, PACKAGE_JSON)):
                 if other is None:
                     continue
                 if other.get("version") != claude.get("version"):
@@ -330,6 +332,25 @@ def check(root: Path) -> list:
             loaded = [_load(f, root, errors) for f in both]
             if None not in loaded and loaded[0] != loaded[1]:
                 errors.append(f"plugins/{pdir.name}/mcp.json: differs from .mcp.json (Cursor copy must match)")
+
+        # Antigravity reads mcp_config.json at the plugin root; validate its mcpServers when present
+        mcp_cfg_path = pdir / "mcp_config.json"
+        if mcp_cfg_path.is_file():
+            mcp_cfg = _load(mcp_cfg_path, root, errors)
+            if mcp_cfg is not None:
+                servers = mcp_cfg.get("mcpServers")
+                if not isinstance(servers, dict) or not servers:
+                    errors.append(f"plugins/{pdir.name}/mcp_config.json: mcpServers must be a non-empty object")
+                elif (pdir / ".mcp.json").is_file():
+                    claude_servers = mcp_servers(pdir / ".mcp.json") or {}
+                    for srv_name, srv in servers.items():
+                        srv_url = srv.get("serverUrl") or srv.get("url") if isinstance(srv, dict) else None
+                        claude_srv = claude_servers.get(srv_name)
+                        claude_url = claude_srv.get("url") if isinstance(claude_srv, dict) else None
+                        if claude_url and srv_url != claude_url:
+                            errors.append(
+                                f"plugins/{pdir.name}/mcp_config.json: server {srv_name!r} url {srv_url!r} "
+                                f"differs from .mcp.json ({claude_url!r})")
 
     known = set(plugin_names.values())
     catalogs = (("Claude", CLAUDE_CATALOG, True), ("Codex", CODEX_CATALOG, True), ("Cursor", CURSOR_CATALOG, False))

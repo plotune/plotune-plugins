@@ -1,6 +1,6 @@
 # Plotune Plugins
 
-Plugin marketplace for [Plotune](https://www.plotune.net). It packages each plugin for **Claude Code**, **Codex**, **OpenCode**, **GitHub Copilot CLI** and **Cursor**; every tool except Cursor has been verified (see below). One repository, one shared body per plugin, thin per-tool manifests.
+Plugin marketplace for [Plotune](https://www.plotune.net). It packages each plugin for **Claude Code**, **Codex**, **OpenCode**, **GitHub Copilot CLI**, **Cursor** and **Antigravity** (`plotune` only); every tool except Cursor and Antigravity has been verified (see below). One repository, one shared body per plugin, thin per-tool manifests.
 
 > **Trust notice.** Plugins can ship scripts your agent may run and MCP servers that reach external services or hardware. Install only what you trust, read what a plugin contains first, and see [SECURITY.md](SECURITY.md).
 
@@ -18,7 +18,7 @@ Plotune is for engineers who build and test electronics and hardware. It links e
 
 | Plugin | Version | What it does |
 |---|---|---|
-| [`plotune`](plugins/plotune) | 0.3.0 | One connection to Plotune (`mcp.plotune.net`): requirements (RMS), Stream event history, cloud Nexus sessions and project files, with orientation skills and the requirements-engineering skills. Replaces `plotune-stream` for gateway users. |
+| [`plotune`](plugins/plotune) | 0.3.1 | One connection to Plotune (`mcp.plotune.net`): requirements (RMS), Stream event history, cloud Nexus sessions and project files, with orientation skills and the requirements-engineering skills. Replaces `plotune-stream` for gateway users. |
 | [`plotune-requirements`](plugins/plotune-requirements) | 0.12.0 | Portable continuous requirements engineering: Draft decomposition, approval governance, review, change impact and multi-agent delivery. |
 | [`plotune-nexus`](plugins/plotune-nexus) | 0.3.2 | Automotive engineering skills (CAN/DBC, A2L/XCP, UDS, AUTOSAR, safety and security work products) plus Plotune Nexus MCP workflows for hardware execution, artifacts and diagnostics. You enter your own Nexus device's MCP URL when enabling it. |
 | [`plotune-stream`](plugins/plotune-stream) | 0.2.3 | Connects to the Plotune Stream MCP (`stream.plotune.net`) and teaches safe, bounded querying of engineering event history. |
@@ -34,6 +34,7 @@ Users add the marketplace once per tool, then install the plugins they want. A n
 | OpenCode | verified: skills load, install and update by pinned tag |
 | GitHub Copilot CLI | verified: install and marketplace update (Copilot CLI 1.0.107) |
 | Cursor | **not verified** (manifests follow Cursor's documented format) |
+| Antigravity | **install not verified** (`plotune` only; the manifest is checked with `agy plugin validate`) |
 
 ### Claude Code
 
@@ -75,6 +76,10 @@ Update: `copilot plugin marketplace update plotune-plugins`. Tested with Copilot
 
 Per Cursor's documentation, import this repository as a team marketplace (**Dashboard → Plugins & MCPs → Add Marketplace → Import from Repo**). `plotune` and `plotune-stream` ship an `mcp.json`; add your own Nexus server in Cursor's MCP settings. *(Not verified, see the table above: this follows Cursor's docs and has not been run.)*
 
+### Antigravity
+
+Only `plotune` has an Antigravity manifest, and its MCP server is in `mcp_config.json`. Checked with `agy plugin validate` (agy 1.6.4); installing it has not been tested. With `--strict`, that command fails on two expected warnings: Antigravity does not load `.mcp.json` and `mcp.json`, which are there for the other tools.
+
 ### OpenCode
 
 OpenCode installs Git packages, so pin each plugin to one of its [tags](../../tags). Tags are made by hand and can be behind `main`; for a version without a tag, use the commit ID instead (not tested). This registers the plugin's skills:
@@ -111,6 +116,7 @@ plugins/<name>/
   .claude-plugin/plugin.json        Claude/Copilot manifest (source of truth for name + version)
   .codex-plugin/plugin.json         Codex manifest
   .cursor-plugin/plugin.json        Cursor manifest
+  .antigravity-plugin/plugin.json   Antigravity manifest (plotune only; MCP server in mcp_config.json)
   package.json, index.js            OpenCode entry point (index.js is generated)
   skills/ …                         the shared body
   evals/                            behaviour tests for `claude plugin eval`
