@@ -2,7 +2,7 @@
   "name": "plotune",
   "displayName": "Plotune",
   "version": "0.3.1",
-  "description": "Plotune through one connection (mcp.plotune.net): requirements (RMS), event history (Stream), cloud Nexus sessions and project files (Files), with orientation skills and the Plotune requirements-engineering skills.",
+  "description": "Write requirements, run hardware tests and analyze the results from your chat. For engineers who build and test electronics and hardware.",
   "author": {
     "name": "Plotune",
     "url": "https://www.plotune.net"

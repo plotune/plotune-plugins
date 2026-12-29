@@ -1,6 +1,6 @@
 # Working in plotune-plugins
 
-A monorepo marketplace for Plotune plugins, packaged for Claude Code, Codex, OpenCode, GitHub Copilot CLI and Cursor (see "Verified vs not" below). Each plugin under `plugins/<name>/` has one shared body (`skills/`, `scripts/`, `references/`, …) and thin per-tool manifests.
+A monorepo marketplace for Plotune plugins, packaged for Claude Code, Codex, OpenCode, GitHub Copilot CLI, Cursor and Antigravity (see "Verified vs not" below). Each plugin under `plugins/<name>/` has one shared body (`skills/`, `scripts/`, `references/`, …) and thin per-tool manifests.
 
 ## The rule that matters most
 
@@ -10,7 +10,7 @@ A monorepo marketplace for Plotune plugins, packaged for Claude Code, Codex, Ope
 python tools/bump_version.py <plugin> <new-version> --note "what changed"
 ```
 
-That one command updates `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `package.json`, the version table in `README.md` and `CHANGELOG.md`. Do not edit versions by hand. Changes to a plugin's `CHANGELOG.md`, `README.md`, `tests/` and `evals/` alone do not need a bump. There is no CI/CD in this repo: merging to `main` with a higher version is the release for Claude Code, and nobody tags or publishes GitHub Releases automatically. Run the checks below by hand.
+That one command updates `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, `package.json`, the version table in `README.md` and `CHANGELOG.md`. Do not edit versions by hand. Changes to a plugin's `CHANGELOG.md`, `README.md`, `tests/` and `evals/` alone do not need a bump. There is no CI/CD in this repo: merging to `main` with a higher version is the release for Claude Code, and nobody tags or publishes GitHub Releases automatically. Run the checks below by hand.
 
 ## Before you finish, run
 
@@ -29,6 +29,7 @@ python -m unittest discover -s plugins/plotune/tests   # bench-calibration scrip
 python tools/package_openai.py plotune    # builds dist/ (gitignored) and validates the OpenAI ZIP
 python tools/check_version_bumps.py --base origin/main   # in a branch with plugin changes
 claude plugin validate .
+agy plugin validate ./plugins/plotune     # no errors; the .mcp.json and mcp.json warnings are expected
 ```
 
 ## Layout and ownership
@@ -38,6 +39,7 @@ claude plugin validate .
 | `plugins/<n>/.claude-plugin/plugin.json` | Claude + Copilot manifest, the source of truth for name and version | yes (not `version`) |
 | `plugins/<n>/.codex-plugin/plugin.json` | Codex manifest (+ `interface` block) | yes (not `version`) |
 | `plugins/<n>/.cursor-plugin/plugin.json`, `package.json` | Cursor / OpenCode | yes (not `version`) |
+| `plugins/plotune/.antigravity-plugin/plugin.json`, `mcp_config.json` | Antigravity manifest and its MCP server (same URL as `.mcp.json`) | yes (not `version`) |
 | `plugins/<n>/.openai-plugin/plugin.json` | OpenAI plugin manifest (Agent Plugins schema, listing fields under `extensions.com.openai`); `tools/package_openai.py` copies it to the ZIP root and fills in `version` | yes (no `version` key) |
 | `plugins/<n>/index.js` | OpenCode adapter | **no**: generated from `tools/opencode-adapter.js` by `tools/sync_opencode.py` |
 | `.claude-plugin/`, `.agents/plugins/`, `.cursor-plugin/` `marketplace.json` | catalogs (Claude+Copilot / Codex / Cursor) | yes; Claude entries never carry `version` |
@@ -61,4 +63,4 @@ claude plugin validate .
 
 ## Verified vs not
 
-Verified end to end: Claude Code, Codex and GitHub Copilot CLI (1.0.107) install and update; OpenCode loads the adapter and registers every skill (tested against OpenCode 2.2.5), installs from the GitHub release tags, and updates by pinned tag (the update flow was tested against a local clone). Not verified: Cursor (a desktop app, not available where this was built). Its manifests follow Cursor's documentation — say so rather than claiming it works.
+Verified end to end: Claude Code, Codex and GitHub Copilot CLI (1.0.107) install and update; OpenCode loads the adapter and registers every skill (tested against OpenCode 2.2.5), installs from the GitHub release tags, and updates by pinned tag (the update flow was tested against a local clone). Not verified: Cursor (a desktop app, not available where this was built). Its manifests follow Cursor's documentation — say so rather than claiming it works. Antigravity: the manifest passes `agy plugin validate` (1.6.4) without errors, but installing the plugin has not been tested.
