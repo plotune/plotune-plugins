@@ -173,68 +173,104 @@ def verify_batch(path):
     return len(jobs)
 
 
-def run_batch(specs, folder, cache=None, *, inject_invalid_output=False):
+def run_batch(specs, folder, cache=None, *, inject_invalid_output=False, observer=None):
     """Both variants use this same already-warm producer and fresh verifier."""
     folder.mkdir()
     times = {phase: 0.0 for phase in PHASES}
     reasons, jobs, pending, results = Counter(), [], [], []
     start = time.perf_counter()
     for ix, spec in enumerate(specs):
-        t = time.perf_counter()
-        raw = Path(spec["path"]).read_bytes()
-        times["input_read"] += time.perf_counter() - t
-        t = time.perf_counter()
-        manifest = manifest_for(spec, raw)
-        key = key_for(manifest)
-        times["input_hash_and_key"] += time.perf_counter() - t
-        payload, origin, reason = None, None, "disabled"
-        if cache is not None:
+        span = observer.begin("prepare_result", f"{folder.name}-{ix}") if observer else None
+        key, manifest = None, None
+        try:
             t = time.perf_counter()
-            meta, reason = cache_find(cache, key, manifest)
-            times["cache_lookup"] += time.perf_counter() - t
-            if meta is not None:
+            raw = Path(spec["path"]).read_bytes()
+            times["input_read"] += time.perf_counter() - t
+            t = time.perf_counter()
+            manifest = manifest_for(spec, raw)
+            key = key_for(manifest)
+            times["input_hash_and_key"] += time.perf_counter() - t
+            payload, origin, reason = None, None, "disabled"
+            if cache is not None:
                 t = time.perf_counter()
-                payload, reason = cache_read(cache, key, meta)
-                times["cache_read_integrity"] += time.perf_counter() - t
-                if payload is not None:
-                    origin = meta["origin"]
-        reasons[reason] += 1
-        miss = payload is None
-        if miss:
+                meta, reason = cache_find(cache, key, manifest)
+                times["cache_lookup"] += time.perf_counter() - t
+                if meta is not None:
+                    t = time.perf_counter()
+                    payload, reason = cache_read(cache, key, meta)
+                    times["cache_read_integrity"] += time.perf_counter() - t
+                    if payload is not None:
+                        origin = meta["origin"]
+            reasons[reason] += 1
+            miss = payload is None
+            if miss:
+                t = time.perf_counter()
+                payload = compute(raw, manifest)
+                times["compute"] += time.perf_counter() - t
+            if inject_invalid_output:
+                payload = array_bytes(np.zeros_like(read_array(raw)))
             t = time.perf_counter()
-            payload = compute(raw, manifest)
-            times["compute"] += time.perf_counter() - t
-        if inject_invalid_output:
-            payload = array_bytes(np.zeros_like(read_array(raw)))
-        t = time.perf_counter()
-        output = folder / f"{ix}.npy"
-        output.write_bytes(payload)
-        record = {"manifest": manifest, "output_sha256": digest(payload)}
-        write_json(folder / f"{ix}.json", record)
-        times["output_hash_and_write"] += time.perf_counter() - t
-        jobs.append({"path": spec["path"], "output": str(output), "spec": spec, "record": record})
-        results.append(record)
-        # Execution origin is distinct from the scientific result. A hit is not
-        # a new computation; the independent checker below still runs.
-        origin = origin or f"{folder.name}/{ix}"
-        if miss and cache is not None:
-            pending.append((key, record, output, origin))
-        write_json(folder / f"{ix}.execution.json", {
-            "source": "computed" if miss else "reused", "origin": origin,
-        })
+            output = folder / f"{ix}.npy"
+            output.write_bytes(payload)
+            record = {"manifest": manifest, "output_sha256": digest(payload)}
+            write_json(folder / f"{ix}.json", record)
+            times["output_hash_and_write"] += time.perf_counter() - t
+            jobs.append({"path": spec["path"], "output": str(output), "spec": spec, "record": record})
+            results.append(record)
+            # Execution origin is distinct from the scientific result. A hit is not
+            # a new computation; the independent checker below still runs.
+            origin = origin or f"{folder.name}/{ix}"
+            if miss and cache is not None:
+                pending.append((key, record, output, origin))
+            write_json(folder / f"{ix}.execution.json", {
+                "source": "computed" if miss else "reused", "origin": origin,
+            })
+        except Exception as exc:
+            if observer:
+                observer.finish(span, outcome="failed", error_kind=type(exc).__name__,
+                                revision_sha256=key,
+                                input_sha256=manifest["input_sha256"] if manifest else None)
+            raise
+        if observer:
+            observer.finish(span, outcome="output_prepared", revision_sha256=key,
+                            input_sha256=manifest["input_sha256"],
+                            artifact_sha256=record["output_sha256"],
+                            artifact_bytes=len(payload), cache_status=reason)
     check_path = folder / "verify-jobs.json"
     write_json(check_path, jobs)
+    checked_set = digest(canonical(results)) if observer else None
+    verify_span = observer.begin("independent_verify", f"{folder.name}-verify",
+                                 dependencies=[f"{folder.name}-{i}" for i in range(len(jobs))]) if observer else None
     t = time.perf_counter()
     # New process, no producer memory and no cached verdict. Every output is
     # checked including all hits, before any missed result can be published.
-    subprocess.run([sys.executable, str(SCRIPT), "--verify", str(check_path)],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        subprocess.run([sys.executable, str(SCRIPT), "--verify", str(check_path)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except Exception as exc:
+        if observer:
+            observer.finish(verify_span, outcome="failed", error_kind=type(exc).__name__,
+                            revision_sha256=checked_set)
+        raise
     times["independent_verify"] += time.perf_counter() - t
+    if observer:
+        observer.finish(verify_span, outcome="passed", revision_sha256=checked_set,
+                        evidence_sha256=checked_set)
+    publish_span = observer.begin("cache_publish", f"{folder.name}-publish",
+                                  dependencies=[f"{folder.name}-verify"]) if observer and pending else None
     t = time.perf_counter()
-    for key, record, output, origin in pending:
-        publish(cache, key, record, output.read_bytes(), origin)
+    try:
+        for key, record, output, origin in pending:
+            publish(cache, key, record, output.read_bytes(), origin)
+    except Exception as exc:
+        if publish_span is not None:
+            observer.finish(publish_span, outcome="failed", error_kind=type(exc).__name__,
+                            revision_sha256=checked_set)
+        raise
     if pending:
         times["cache_publish"] += time.perf_counter() - t
+    if publish_span is not None:
+        observer.finish(publish_span, outcome="completed", revision_sha256=checked_set)
     times["wall"] = time.perf_counter() - start
     # Keep provenance separate: original versus reused execution history differs.
     return {"times": times, "reasons": dict(reasons), "results": results,
@@ -256,12 +292,12 @@ def fixture(root):
     return {"all_miss": original, "repeated": original, "some_changed": changed}
 
 
-def workflow(specs, root, *, use_cache):
+def workflow(specs, root, *, use_cache, observer=None):
     root.mkdir()
     cache = root / "cache" if use_cache else None
     if cache is not None:
         cache.mkdir()
-    return {name: run_batch(batch, root / name, cache)
+    return {name: run_batch(batch, root / name, cache, observer=observer)
             for name, batch in specs.items()}
 
 

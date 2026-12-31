@@ -51,6 +51,8 @@ Only when a role has repeated dependent CAD or geometry operations, let it load 
 
 When a role has costly repeated deterministic work that may be equivalent across iterations, let it load `deterministic-result-reuse`. It must not substitute a cached result for a required new physical measurement or independent check.
 
+For an agreed long or iterative loop, use `workflow-observability` for bounded, passive operation/handoff records from actual available metadata. Observation is not a new optimization goal; roles continue delivery, and only an explicit optimization request or previously delegated performance goal warrants diagnosis or changes.
+
 ## One iteration
 
 1. **Designer** writes the delta as Drafts, each with acceptance criteria, a verification method and its impact on existing records.

@@ -147,6 +147,96 @@ OpenFOAM behavior and the new agent behavior eval cases remain unverified.
 
 **W07 repository validation:** eight static manifest/skill/eval/MCP/adapter/bundle/gateway/directory checks passed; 226 tool tests, 12 adapter tests, 171 Plotune tests (2 skipped) and 14 portable requirements tests reran successfully. OpenAI package validated (69 files including both optional skills). The new positive/boundary behavior cases are structurally valid, not executed model evals; Claude Code and Antigravity binaries unavailable. The existing unreleased version bump is still checked against main.
 
+## W08 — passive workflow observability (no autonomous optimization)
+
+The [standalone workflow-observability skill](../plugins/plotune-requirements/skills/workflow-observability/SKILL.md)
+is routed only during agreed long/iterative work or multi-worker handoffs, not short unrelated work.
+Workers continue the assigned goal and required independent checks. At meaningful operation/failure/
+handoff boundaries, they reuse already observable metadata and add bounded, worker-owned project records
+(JSONL or equivalent); no additional profiler, model, service or daemon is installed. A normal worker
+does not start an optimization because an operation appears slow. Explicitly requested diagnosis uses
+actual measured bottlenecks, dependencies and confidence; actual modification requires the user's
+authorization or an already explicitly delegated performance goal with demonstrated net benefit, tested
+against the current baseline and stopped when the scope is met. The [portable record example](../plugins/plotune-requirements/skills/workflow-observability/references/record-format.md)
+names task/revision/worker, sanitized tool/version and safe code or artifact pointer/hash, dependencies,
+elapsed, outcome, evidence and resource/queue/model timing only when observed. It rejects raw prompts,
+command arguments/credentials and unnecessary content. Unavailable storage or metrics are unknown,
+not a blocker to delivery; unknown time is never labeled hidden model thinking. Parallel covered
+intervals are distinguished from sums; independent clock domains are not aligned without evidence.
+The existing unreleased 0.13.0/0.4.0 draft versions remain unchanged; bundle and changelog contain
+all three optional skills. No production logging implementation or runtime is shipped.
+
+### Controlled overhead experiment (2026-12-31)
+
+The [reproducible fixture](../benchmarks/workflow-observability/README.md) extends W07 with an optional
+boundary observer hook. Both arms have the existing warm producer **and** validated deterministic reuse
+active at the tool level (not actual skill adherence). Same 18 verified synthetic numerical tasks per
+sequence, 9 cache hits each, same input revision and exact output hashes/result manifests, fresh
+independent Fourier verifier for every six-task batch, including cache hits. Source fingerprint is
+updated by the optional hook; W07's earlier three-pair result remains historical and is not added to
+or multiplied by this result. Linux x86-64, Python 3.12.16, NumPy 2.3.5; input generation and producer
+import outside both timed arms, total wall includes workflow setup, observer file open/close, append/
+flush, computation and verification startup. Both modes run sequentially in alternating pair order.
+
+An initial unpinned five-pair run completed all correctness checks, but was highly variable:
+without observation 4.691/3.866/4.093/3.816/3.799 s (median 3.866 s); with observation
+4.859/3.813/5.271/6.221/3.629 s (median 4.859 s). The median paired (observer minus baseline)
+difference was +168.4 ms (individual range −169.6 to +2405.0 ms). Directly timed observer method
+calls took median 2.419 ms per sequence. These noisy wall differences are not isolated logging
+overhead. A controlled repetition used the same CPU affinity and `OPENBLAS_NUM_THREADS=1`/
+`OMP_NUM_THREADS=1` for both arms, with no concurrent repository test workload.
+
+| Controlled seven-pair run | Actual wall samples (s) | Median |
+|---|---|---:|
+| Warm + verified reuse, observer off | 4.935, 3.944, 3.813, 4.112, 4.174, 3.775, 3.798 | **3.944 s** |
+| Same plus passive boundary observation | 4.246, 3.835, 3.888, 3.793, 4.762, 3.900, 3.845 | **3.888 s** |
+
+Paired deltas (ms): −689.0, −108.3, +74.7, −319.0, +588.3, +124.8, +47.4;
+median paired delta **+47.4 ms**. Individual differences vary far beyond the directly timed
+recorder calls, so total net overhead cannot be isolated from this small noisy experiment.
+The lower separate observed median is **not a speedup**. Direct observer begin/finish call
+time ranged 1.807–5.827 ms, median **1.977 ms** per complete sequence (about 0.05% of
+the observed median wall time, not a measured end-to-end overhead claim). Every observed arm
+wrote 23 records (18 prepared results, 3 caller-observed verification invocations, 2 cache
+publication operations), no omissions, median 20,052 bytes (~20 KB). The measured recorder
+calls cover gathering, JSON serialization and append/flush; whole workflow includes initialization/
+close and any caller metadata construction. No fsync or crash durability is asserted.
+
+The controlled serial fixture's recorded operation totals (separate medians) show misses
+in prepared results as the largest measured elapsed contributor: 3061.6 ms, versus 781.7 ms
+caller-observed independent verification, 38.7 ms hit preparation and 9.1 ms cache publication.
+A miss-preparation span includes read/hash/lookup/compute/write, not isolated computation.
+These are nonoverlapping observed spans on one worker clock; they are not user/model CPU or a
+distributed critical path. No optimization was performed on the observed bottleneck. The fixture
+logs a real code digest and observed producer process CPU/Linux cumulative RSS high-water at
+boundaries; artifact size is not OS I/O. The verifier is caller-observed from its own parent
+invocation interval, not child's internal resource time, and queue/wait and model-turn metrics
+remain explicitly unknown. The fresh verification result-set digest records what was checked;
+an output-prepared record is not a PASS or a new physical measurement.
+
+### Correctness and limits
+
+Both arms produced equal result manifests/hashes, identical 9/18 cache hits and 18 independently
+checked results in every pair; timing records were validated against exact task IDs, revision/input/
+output digests, checked set/evidence IDs and dependencies, with nonnegative timings. Original W07
+negative checks reran successfully. New checks exercise bounded records, secret-like arbitrary metadata/
+invalid pointer and error-text omission, missing metrics, a synthetic duration bracketed by an
+independent outer monotonic clock, truncated records, unavailable store without interrupting
+work, and failed compute/verification without publishing or claiming evidence. A final one-pair
+correctness rerun with additional worker/resource assertions also passed; its timing is not
+included in either reported trial. A separately labeled
+**simulated** same-clock overlap fixture checks sum 10, covered interval 7 and dependency-chain
+lower bound 6 (arbitrary ns units); distinct clocks cannot be unioned and missing elapsed is unknown.
+This is not an observation of multiple real agents or proof of a real critical path. The benchmark
+logger is fixture-only, one private writer and allowlisted metadata, not a general DLP system,
+distributed collector or production runtime. Actual agent skill behavior, model turn/response
+metadata availability, real overlapping workers, logging contention, sustained resource/throughput,
+cross-machine clocks, and any net gain from a later workflow optimization remain unverified.
+Do not perform adaptive optimization or additional profiling without the user's scope; the scheduled
+collective agent evaluation is a separate future test.
+
+**W08 repository validation:** eight static checks plus the updated skill/eval/bundle/directory checks passed; 226 tool tests, 12 OpenCode adapter tests, 171 Plotune tests (2 skipped) and 14 requirements tests reran successfully. OpenAI package validated (71 files, all three optional skills and observability reference included). The new passive-delivery and explicit-diagnosis eval cases are structurally valid, not executed model evals; Claude Code and Antigravity validator binaries are unavailable. Existing draft versions checked against main.
+
 ## Continuing the draft
 
 - Keep the same draft PR and feature branch; update the branch with a focused commit per candidate and update the PR summary's benchmark ledger. Do not merge, enable auto-merge, publish or release it without separate approval.
