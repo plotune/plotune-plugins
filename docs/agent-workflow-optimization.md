@@ -4,17 +4,17 @@
 
 ## Where the guidance belongs
 
-The current requirements-cycle is the orchestrator's end-to-end V-cycle contract. It already defines which steps rerun after a change, independent verification, scoped revisions and loop checkpoints. Work-orchestration already separates parallel goals, delegates by ownership and re-reads revisions before accepting results. Neither needs a CAD-specific runtime or a longer compulsory instruction set.
+The current requirements-cycle is the orchestrator's end-to-end V-cycle contract. It already defines which steps rerun after a change, independent verification, scoped revisions and loop checkpoints. Work-orchestration already separates parallel goals, delegates by ownership and re-reads revisions before accepting results. Neither needs a CAD-specific runtime or a longer compulsory instruction set. The first draft implementation adds an optional standalone skill, not a runtime.
 
 | Candidate | Placement | Reason |
 |---|---|---|
-| Reuse unchanged work safely across steps and roles | Small conditional cross-reference in the two orchestration skills, **if** a cross-disciplinary eval shows benefit | Protects the existing workflow without forcing a new procedure on a short or unrelated request |
+| Reuse unchanged work safely across steps and roles | Small conditional cross-reference in the two orchestration skills (draft experiment; release only after cross-disciplinary eval) | Protects the existing workflow without forcing a new procedure on a short or unrelated request |
 | Long-lived CAD/mesh kernels, native interchange and export choices | Optional, portable specialist skill or reference, triggered by iterative CAD work | A user may need CAD without requirements engineering, and a requirements user may never touch CAD |
 | Common repeated-tool/session behavior | Consider a standalone portable skill only if multiple tools/disciplines show the same bottleneck and an eval confirms the intervention | Avoids a plugin whose sole function is to tell an agent how to start Python |
 
 The requirements skills already ship in the account-free `plotune-requirements` package and are bundled into `plotune`. A future change must edit the canonical source, sync the bundle and directory edition, and use repository version tooling. A truly independent CAD skill must be usable without either package, live Plotune credentials, or an MCP server. Do not create a new package, tool daemon, or interchange format simply to duplicate existing host capability. Evaluate how callers discover an optional skill before deciding distribution; don't make every agent load its text.
 
-### Candidate contract (proposal, not active instructions)
+### Candidate contract
 
 - Measure the primary bottleneck first. For dependent operations in one role, batch known steps or use an existing persistent terminal/kernel **when available and authorized**. Do not pretend a skill provides a persistent runtime. Where there is no persistent capability, keep a reproducible stateless path.
 - Give a retained context an owner, task and input revision, tool/environment version, units/configuration, step and bounded lifetime. Store canonical inputs, outputs and checkpoints in durable project-owned locations, not only the process. Reopen/reset on revision mismatch, new task, failed state check or uncertain recovery. Close when the role ends.
@@ -34,18 +34,36 @@ The figures below summarize controlled experiments performed separately from thi
 
 The process and format savings overlap: do not add or multiply the speedups. The experiment does not establish how much model, solver, transfer or review time is spent in a production loop.
 
-## Next independent experiments (unmeasured)
+## Next independent experiments (not yet measured as agent behavior)
 
 Use a benign, rights-cleared fixture with a single baseline and explicit success criteria. Measure before changing skills. Preserve all acceptance tests and independent roles.
 
 | ID | Candidate | Compare | Acceptance / report |
 |---|---|---|---|
-| W04 | Mixed design → analysis → software → analysis → design | Existing skills vs narrowly scoped optional guidance, same model/effort/runtime/fixture, equal budgets; randomize run order if feasible | Whole-loop time, tool/model cost and output correctness; exact input/output revision IDs; verify that a changed dependency causes rerun, independent review stays independent, restart recovers, and no stale result is accepted. |
+| W04 | Mixed design → analysis → software → analysis → design (synthetic tool-level fixture implemented; actual agent A/B still pending) | Existing skills vs narrowly scoped optional guidance, same model/effort/runtime/fixture, equal budgets; randomize run order if feasible | Whole-loop time, tool/model cost and output correctness; exact input/output revision IDs; verify that a changed dependency causes rerun, independent review stays independent, restart recovers, and no stale result is accepted. |
 | W05 | Repeated tools and context | Fresh startup vs existing supported batch/warm context; compact handoffs vs repeated full context only when authoritative sources remain accessible | Tool startup, file transfer, model time/tokens, first/next operation latency, total time; no missing requirements, findings, evidence or scope. Keep cross-agent writer ownership. |
 | W06 | Repeated data parsing | Baseline parser vs reuse/indexed reading on representative benign datasets under identical output obligations | Wall time, p50/p95, memory, cold/warm behavior, exact row/sample/event identity and order, round-trip and malformed inputs. No change to documented data semantics. |
 | W07 | Repeated analysis | Full recomputation vs reuse of proven unchanged inputs/results; keep separate fresh verification | Same required results, units/tolerance and versions; changed dependency, failed run and restart tests. Time separately from solver/model work; report retained versus recomputed evidence. |
 
 A candidate may be rejected even if faster when correctness, provenance, portability, memory, resource contention or independent verification regress. Do not set a universal percentage target before seeing the workload.
+
+## First draft implementation (W03/W04)
+
+The canonical [iterative-cad-workflow skill](../plugins/plotune-requirements/skills/iterative-cad-workflow/SKILL.md) is self-contained Markdown. The folder can be installed as an ordinary standalone skill on hosts supporting local skills (no account or other skill is required); marketplace packaging is deliberately not expanded. The existing portable requirements plugin and its Plotune bundle both expose the skill; each orchestration skill points to it only for a worker doing repeated, dependent CAD operations. The branch has draft version bumps to `plotune-requirements` 0.13.0 and `plotune` 0.4.0; nothing has been released.
+
+The [reproducible mixed workflow fixture](../benchmarks/iterative-cad/README.md) uses CadQuery, neutral desk-organizer geometry, two geometry revisions and two estimator-software revisions; an independent fresh-process check computes the expected value from dimensions and fixture coefficients. It checks stale/missing inputs, tampered artifact rejection, current output integrity and killed-session restart, and preserves a final STEP with geometry checked on reimport. The fixture measures actual local tool execution, not model adherence. Behavior cases for positive routing/safety and unrelated-task exclusion were added to the eval suite; actual model eval/host installation remains pending.
+
+**W04 tool-level reproduction (2026-12-31):** Linux x86-64, Python 3.12.16, CadQuery 2.7.0. Six timed runs in alternating mode order, three per variant, after repository test execution finished. The same 16 operations use durable file exchange, including three fresh-process independent analytic checks in both variants. CAD is imported lazily after input validation, so neither variant pays CAD startup for rejected stale inputs. Neither variant skips output or analysis.
+
+| Mode | Three wall times (s) | Median |
+|---|---|---|
+| Fresh Python per operation | 12.105, 11.541, 10.999 | 11.541 s |
+| Existing interactive process for dependent operations | 2.727, 2.286, 2.595 | 2.595 s |
+
+**77.5% lower wall time (4.45×)** in this fixture. All 18 non-STEP files matched byte for byte, including design, analysis, software and evidence records; final STEP geometry reimport matched dimensions and volume (timestamp-dependent header not compared). Stale software and geometry, missing revised analysis and tampered input identities were rejected. A separately timed interrupted-process restart between operations (3.877 s, not included in medians) produced the same artifacts/results. No mid-write crash, physical measurement, long-run RSS or memory stability, large/complex geometry, multi-agent runtime, agent model/tool overhead or actual RL end-to-end performance was measured. A second corrected run while the existing repository tests were active also passed correctness checks (median 15.533 → 3.568 s); use the isolated run above for the reported speedup.
+
+**Repository validation:** manifests/catalogs, skill frontmatter, eval format, offline MCP URLs, adapter consistency, bundle sync, gateway tool names and Claude directory sync passed; 226 tool tests, 12 OpenCode adapter tests, 171 Plotune tests (2 skipped) and 14 portable requirement tests completed successfully. OpenAI ZIP package validated (68 files, includes the optional skill). Claude Code and Antigravity validator binaries were unavailable; the two new model behavior cases have not been executed. The branch stays draft until actual agent behavior and independent review are evaluated.
+
 
 ## Continuing the draft
 

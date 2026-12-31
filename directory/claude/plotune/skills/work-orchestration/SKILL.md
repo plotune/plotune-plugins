@@ -39,6 +39,7 @@ Goals can run side by side. Delivery works against a fixed requirement revision 
 - For a repeatable packet use `../../schema/delegation-packet.schema.json`; `../../examples/sample-handoff.json` is synthetic.
 - A packet may name a frozen revision that is older than the live one. The work continues on the frozen scope only.
 - The subagent returns changes, affected IDs and revisions, tests run with their results, open problems and conflicts.
+- For a task with repeated dependent CAD or geometry operations, its worker can load `iterative-cad-workflow` to reuse an existing tool session. It owns that session; transfer revision-tagged durable artifacts, not mutable interpreter state. A change in geometry or software/configuration invalidates dependent results. Other tasks need not load this skill.
 
 ## Merging results
 

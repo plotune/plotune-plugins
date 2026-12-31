@@ -47,6 +47,8 @@ In this role you write no requirement, code or test result. You staff and schedu
 
 Start a role when its work is due, and run independent work in parallel. Without subagents, run the roles as separate passes one after another; approvals of what the same pass wrote then go to the user.
 
+Only when a role has repeated dependent CAD or geometry operations, let it load `iterative-cad-workflow` for existing session reuse. Keep the same scope, handoff revisions, required analysis and independent verification; other roles need not load it.
+
 ## One iteration
 
 1. **Designer** writes the delta as Drafts, each with acceptance criteria, a verification method and its impact on existing records.

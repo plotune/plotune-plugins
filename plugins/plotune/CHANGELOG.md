@@ -21,3 +21,5 @@
 ## 0.3.0 — New skill bench-calibration: fits the maps, curves and single values of an ECU function with a memory (a thermal or battery model) to bench recordings with a bundled Python script, checks them on recordings the fit never used, and writes a DCM file for the Calibration panel plus a report that marks every value the engineer must check. The Claude directory edition leaves it out, because it cannot ship scripts.
 
 ## 0.3.1 — Add Antigravity plugin manifest (.antigravity-plugin/plugin.json) and mcp_config.json
+
+## 0.4.0 — Bundle optional iterative CAD workflow guidance.
