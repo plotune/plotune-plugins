@@ -1,0 +1,7 @@
+trial_id,revision_id,L_mm,W_mm,H_mm,pocket_L_mm,pocket_W_mm,pocket_depth_mm,density_g_cm3
+T01,R1,90,60,10,80,50,6,1.20
+T02,R2,90,60,10,80,50,6,1.10
+T03,R3,100,60,12,90,50,8,1.10
+T04,R3-repeat,100,60,12,90,50,8,1.10
+T05,R4,100,65,12,90,55,8,1.10
+T06,R4-material,100,65,12,90,55,8,1.12

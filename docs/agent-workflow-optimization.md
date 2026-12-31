@@ -237,6 +237,46 @@ collective agent evaluation is a separate future test.
 
 **W08 repository validation:** eight static checks plus the updated skill/eval/bundle/directory checks passed; 226 tool tests, 12 OpenCode adapter tests, 171 Plotune tests (2 skipped) and 14 requirements tests reran successfully. OpenAI package validated (71 files, all three optional skills and observability reference included). The new passive-delivery and explicit-diagnosis eval cases are structurally valid, not executed model evals; Claude Code and Antigravity validator binaries are unavailable. Existing draft versions checked against main.
 
+## W09 — compact context without losing authoritative state; blinded smoke evaluation prepared
+
+No fourth skill is introduced. The short [compact work context reference](../plugins/plotune-requirements/docs/compact-work-context.md)
+is only routed from the existing requirements cycle and orchestration skills for long work,
+handoffs or actual context pressure. Keep the goal, scope, acceptance criteria/exact revisions,
+plan/authority/limits, critical dependencies, latest state, unresolved decisions/blockers and
+failed/unverified evidence pointers in a concise durable resume brief. Do not delete or replace
+authoritative raw records, history or artifacts, lose required verification, guess status, or
+prune a necessary source that cannot be retrieved. At safe completed-step boundaries, condense
+obsolete discussion and duplicate logs and load only relevant role skills/sections. After any
+supported host context shortening or new session, reread actual current live records and
+resolve revision/evidence/authority discrepancies before continuing. Hidden context control is
+neither assumed nor claimed; workflow observability now explicitly summarizes pointers rather
+than dumping full telemetry into prompts. This is a guidance change, not measured model
+context/token savings or an autonomous optimization objective.
+
+A small [blinded main vs draft protocol](../benchmarks/agent-comparison/evaluation.md) and
+[identical task prompt](../benchmarks/agent-comparison/prompt.md) are staged, with three
+data-only neutral fixture files. Fresh isolated baseline-main and treatment-PR workspaces
+receive the same fixture bytes, prompt, available tools and model/effort, with an equal
+eight-minute ceiling and no extra agents or implementation/optimization hints. Six synthetic
+desktop-organizer tray trials include repeated geometry and material/design revisions; the
+approved inputs and historical decisions include a superseded mass limit and export choice.
+Both arms must deliver actual CAD-based trial results with independent analytic verification
+and an actual final STEP re-import, not self-reports. A separate blind checker uses exact
+acceptance criteria and actual files. The local feasibility check with CadQuery confirmed all
+six valid solids, expected volume/mass values and final STEP dimensions/volume at the tolerance.
+That was a local scratch-only feasibility check, not an actual agent A/B; no solution source
+is provided to the workers. No model A/B was started as part of this change. The experiment
+is a one-task smoke comparison, not proof of context compaction triggering, causal RL
+throughput gain, or general multi-worker performance; both arms must satisfy acceptance for
+a time comparison, and stochastic model variation remains. Use actual host-visible timing/
+usage if available, do not invent hidden reasoning or usage attribution.
+
+**W09 validation:** eight targeted repository static checks (manifest, skill, eval format,
+MCP URL, adapter, bundle, gateway and directory) and OpenAI package validation (72 files,
+compact-context reference included) passed; existing full W08 unit suites were not repeated
+for these text/data-only changes. New context-state eval is structurally valid but not run.
+The existing draft versions remain above main; no release or new plugin.
+
 ## Continuing the draft
 
 - Keep the same draft PR and feature branch; update the branch with a focused commit per candidate and update the PR summary's benchmark ledger. Do not merge, enable auto-merge, publish or release it without separate approval.

@@ -29,7 +29,7 @@ Goals can run side by side. Delivery works against a fixed requirement revision 
 - Look for an existing task before you create one, and do not take over one that another lead is working on.
 - Resume by task ID, goal and owner. A new session may continue an old task.
 - States: Backlog, Running, Blocked (name what it waits for), Review (the result is ready to look at), Done (the outcome is complete, integrated and has its evidence), Cancelled. An open pull request or a subagent's report is not Done.
-- Record enough to resume: requirement IDs and revisions, scope and exclusions, what may be changed, links, open decisions and the next step.
+- Record enough to resume: requirement IDs and revisions, scope and exclusions, what may be changed, links, open decisions and the next step. For long tasks, context pressure or handoffs, use [compact work context](../../docs/compact-work-context.md): preserve authority, criteria, latest state, dependencies and evidence pointers, reread live records, and load only relevant skill sections. Do not paste repeated transcripts or telemetry.
 
 ## Delegation
 

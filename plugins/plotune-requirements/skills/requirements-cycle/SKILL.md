@@ -85,7 +85,7 @@ Work that returns to a left step comes down through every step below it and up a
 
 ## Loop state
 
-Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and drop closed items. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session.
+Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and condense closed details only when their state/evidence is no longer needed in the brief. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session. For long loops, handoffs or context pressure, use [compact work context](../../docs/compact-work-context.md) at safe boundaries; keep acceptance criteria, revision/evidence pointers and the latest open state. Load only the relevant role skills.
 
 ## Lines between roles
 
