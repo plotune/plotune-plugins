@@ -22,4 +22,4 @@
 
 ## 0.3.1 — Add Antigravity plugin manifest (.antigravity-plugin/plugin.json) and mcp_config.json
 
-## 0.4.0 — Bundle optional iterative CAD workflow, validated deterministic result reuse and passive workflow observability guidance, with compact role context and intact authoritative evidence.
+## 0.4.0 — Bundle optional iterative CAD workflow, validated deterministic result reuse and passive workflow observability guidance, with compact role context and intact authoritative evidence. Explicitly route relevant workflow skills in long-team kickoff packets with a first-handoff record or reason; preserve existing roles.

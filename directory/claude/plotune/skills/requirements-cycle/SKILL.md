@@ -47,11 +47,9 @@ In this role you write no requirement, code or test result. You staff and schedu
 
 Start a role when its work is due, and run independent work in parallel. Without subagents, run the roles as separate passes one after another; approvals of what the same pass wrote then go to the user.
 
-Only when a role has repeated dependent CAD or geometry operations, let it load `iterative-cad-workflow` for existing session reuse. Keep the same scope, handoff revisions, required analysis and independent verification; other roles need not load it.
+For agreed long or iterative team work, at kickoff and before dispatch, put a short role/workflow plan in the loop state: owner, current revision, next outcome, relevant optional skills (or N/A with reason). This applies even when performance is not a user goal. Read [work-orchestration: Delegation](../work-orchestration/SKILL.md#delegation) before dispatch; include the exact applicable skill and role file in each worker packet, and require a first-handoff passive operation record or explicit unavailable reason. Verify the return, not just the plan. Keep the Orchestrator's own work to scheduling, routing, state and delegated transitions.
 
-When a role has costly repeated deterministic work that may be equivalent across iterations, let it load `deterministic-result-reuse`. It must not substitute a cached result for a required new physical measurement or independent check.
-
-For an agreed long or iterative loop, use `workflow-observability` for bounded, passive operation/handoff records from actual available metadata. Observation is not a new optimization goal; roles continue delivery, and only an explicit optimization request or previously delegated performance goal warrants diagnosis or changes.
+At each handoff inspect unfinished work and its owner. Reassign an available worker to the next eligible independent task within the agreed role/agent limits, or close it and record the blocker/next owner. Do not leave workers idle while the Orchestrator becomes the author; if only sequential work is possible, schedule separate role passes under the existing rules. Preserve independent verification of the current revision.
 
 ## One iteration
 
@@ -85,7 +83,7 @@ Work that returns to a left step comes down through every step below it and up a
 
 ## Loop state
 
-Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and condense closed details only when their state/evidence is no longer needed in the brief. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session. For long loops, handoffs or context pressure, use [compact work context](../../docs/compact-work-context.md) at safe boundaries; keep acceptance criteria, revision/evidence pointers and the latest open state. Load only the relevant role skills.
+Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and condense closed details only when their state/evidence is no longer needed in the brief. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session. At the first and subsequent handoffs of long loops, and under context pressure, use [compact work context](../../docs/compact-work-context.md) at safe boundaries; keep acceptance criteria, revision/evidence pointers and the latest open state. Load only the relevant role skills.
 
 ## Lines between roles
 
