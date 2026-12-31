@@ -29,3 +29,13 @@ clock, union overlapping intervals rather than summing them as elapsed wall time
 use known dependencies and orchestrator-observed handoffs; report any computed duration-chain
 lower bound as such. Do not assign an unidentified gap to model reasoning. Keep records bounded,
 skip incomplete/truncated records with an explicit unknown count, and avoid speculative estimates.
+
+## Optional lab fields
+
+For private day-by-day reporting add `event_id` (stable across retries), `family` (comparable workload), and `utc_ns` (UTC completion time in integer nanoseconds since the Unix epoch). Use short pseudonymous labels with letters, digits, underscores, dots or hyphens. Use hash IDs instead of full paths. Keep a separate label for every distinct clock domain. The local importer retains only supported fields. Never pass sensitive values in label fields.
+
+Ready, dispatch, start and finish can use `ready_ns`, `dispatch_ns`, `start_ns`, `finish_ns` on a shared UTC clock. Record observed lead and waiting intervals without attributing unknown gaps. Use `outcome` values completed, failed, blocked, interrupted, cancelled, timeout, stale, checked, rejected, recovered, superseded, started, gap or unavailable. For example a known quota interruption can use unavailable with a bounded reason code and actual elapsed time. A separate accepted record requires the exact revision and evidence reference for an independently confirmed project decision. Never derive acceptance from a tool return code.
+
+```json
+{"schema":1,"event_id":"event-1","family":"fixture","run_id":"run-1","task_id":"case-2","revision_ref":"r2","operation":"review","outcome":"checked","elapsed_ns":50000000,"utc_ns":1767225600000000000}
+```

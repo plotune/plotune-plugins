@@ -99,6 +99,52 @@ def coverage(r,product=None,baseline=None):
     return {'denominator':len(scope),'scope':{'product_id':product,'baseline_id':baseline},'counts':totals,'items':data,'caveat':'This is an evidence inventory, NOT a verified requirement verdict. PASS claims still require independent confirmation of artifact, acceptance coverage, configuration and maturity. Read-only.'}
 
 
+def gaps(records, product, seed=None):
+    """Read current direct parent links and exact-revision case definitions."""
+    if not product:
+        raise ValueError("--product-id required")
+    scope = scope_requirements(records, product)
+    requirements = {r["requirement_id"]: r for r in records["requirements"]
+                    if r.get("product_id") == product}
+    children = {rid: [] for rid in requirements}
+    for rid, row in requirements.items():
+        for parent in str(row.get("parent_requirement_ids") or "").split(","):
+            if parent.strip() in children:
+                children[parent.strip()].append(rid)
+    if seed and seed not in requirements:
+        raise ValueError("Unknown requirement in selected product")
+    pending, selected = [seed] if seed else list(requirements), set()
+    while pending:
+        rid = pending.pop()
+        if rid not in selected:
+            selected.add(rid)
+            pending.extend(children[rid])
+    cases = {}
+    for case in records.get("test_cases", []):
+        if case.get("product_id") == product:
+            key = case.get("requirement_id"), str(case.get("requirement_revision") or "")
+            cases.setdefault(key, []).append(case)
+    items = []
+    for rid, revision, _ in scope:
+        if rid not in selected:
+            continue
+        row = requirements[rid]
+        linked = cases.get((rid, revision), [])
+        missing = []
+        if not nonempty(row.get("acceptance_criteria")):
+            missing.append("criteria")
+        if not linked:
+            missing.append("case")
+        incomplete = [c["test_case_id"] for c in linked if not all(
+            nonempty(c.get(k)) for k in ("method", "procedure", "target_level"))]
+        items.append(dict(id=rid, revision=revision, status=row.get("lifecycle_status"),
+                          children=sorted(children[rid]), missing=missing,
+                          cases=sorted(c["test_case_id"] for c in linked),
+                          incomplete=sorted(incomplete)))
+    return dict(items=items, caveat="Current parent IDs and direct cases only. Review refinement, "
+                "setup, expected results, lifecycle and evidence separately. No writes or verdicts.")
+
+
 def impact(r,rid,depth=3):
     reqs={x['requirement_id']:x for x in r.get('requirements',[])}
     if rid not in reqs:raise ValueError('Unknown requirement ID: '+rid)
@@ -133,7 +179,7 @@ def impact(r,rid,depth=3):
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument('command',choices=['quality','coverage','impact'])
+    ap.add_argument('command',choices=['quality','coverage','impact','gaps'])
     ap.add_argument('--backend',required=True,choices=['csv','sqlite'])
     ap.add_argument('--path',required=True)
     ap.add_argument('--product-id')
@@ -145,7 +191,10 @@ def main():
         if a.depth<1 or a.depth>8:raise ValueError('depth must be between 1 and 8')
         r,errors=recs(a.backend,a.path)
         if errors:raise ValueError('Workspace integrity checks failed: '+'; '.join(errors[:12]))
-        if a.command=='quality':result=quality(r,a.product_id)
+        if a.command=='gaps':
+            if a.baseline_id:raise ValueError('Use coverage for a baseline snapshot')
+            result=gaps(r,a.product_id,a.requirement_id)
+        elif a.command=='quality':result=quality(r,a.product_id)
         elif a.command=='coverage':result=coverage(r,a.product_id,a.baseline_id)
         else:
             if not a.requirement_id:raise ValueError('--requirement-id required')

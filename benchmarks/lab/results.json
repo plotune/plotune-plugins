@@ -1,0 +1,313 @@
+{
+  "python": "3.13.5",
+  "trials": {
+    "schedule": [
+      {
+        "candidate": 0.12778,
+        "baseline": 0.24067
+      },
+      {
+        "baseline": 0.2408082,
+        "candidate": 0.1676797
+      },
+      {
+        "candidate": 0.1329422,
+        "baseline": 0.3280643
+      },
+      {
+        "baseline": 0.2857697,
+        "candidate": 0.117514
+      },
+      {
+        "candidate": 0.120514,
+        "baseline": 0.2344796
+      },
+      {
+        "baseline": 0.2587109,
+        "candidate": 0.1917388
+      },
+      {
+        "candidate": 0.1332564,
+        "baseline": 0.2095734
+      },
+      {
+        "baseline": 0.1974017,
+        "candidate": 0.110552
+      },
+      {
+        "candidate": 0.1318352,
+        "baseline": 0.2716085
+      },
+      {
+        "baseline": 0.2236915,
+        "candidate": 0.1386276
+      },
+      {
+        "candidate": 0.1808817,
+        "baseline": 0.3261079
+      },
+      {
+        "baseline": 0.2683621,
+        "candidate": 0.1635057
+      },
+      {
+        "candidate": 0.1518844,
+        "baseline": 0.3031756
+      },
+      {
+        "baseline": 0.401479,
+        "candidate": 0.1633405
+      },
+      {
+        "candidate": 0.1370056,
+        "baseline": 0.2310009
+      },
+      {
+        "baseline": 0.2299303,
+        "candidate": 0.1253976
+      }
+    ],
+    "recovery": [
+      {
+        "candidate": 0.0880807,
+        "baseline": 0.1987693
+      },
+      {
+        "baseline": 0.2291463,
+        "candidate": 0.1473918
+      },
+      {
+        "candidate": 0.1211126,
+        "baseline": 0.2163465
+      },
+      {
+        "baseline": 0.2014232,
+        "candidate": 0.0936219
+      },
+      {
+        "candidate": 0.1298797,
+        "baseline": 0.1708509
+      },
+      {
+        "baseline": 0.2186198,
+        "candidate": 0.1001848
+      },
+      {
+        "candidate": 0.1024191,
+        "baseline": 0.274976
+      },
+      {
+        "baseline": 0.1970552,
+        "candidate": 0.0996814
+      },
+      {
+        "candidate": 0.1714214,
+        "baseline": 0.2543577
+      },
+      {
+        "baseline": 0.2664616,
+        "candidate": 0.1350299
+      },
+      {
+        "candidate": 0.1276363,
+        "baseline": 0.2094713
+      },
+      {
+        "baseline": 0.1977445,
+        "candidate": 0.1313702
+      },
+      {
+        "candidate": 0.1258552,
+        "baseline": 0.2272314
+      },
+      {
+        "baseline": 0.2574394,
+        "candidate": 0.1090033
+      },
+      {
+        "candidate": 0.1292706,
+        "baseline": 0.2457725
+      },
+      {
+        "baseline": 0.3096704,
+        "candidate": 0.1898956
+      }
+    ],
+    "observation": [
+      {
+        "record_s": 0.0018741,
+        "candidate": 0.0678898,
+        "baseline": 0.0871464
+      },
+      {
+        "baseline": 0.0930315,
+        "record_s": 0.0021704,
+        "candidate": 0.0737771
+      },
+      {
+        "record_s": 0.0046005,
+        "candidate": 0.0747675,
+        "baseline": 0.0679386
+      },
+      {
+        "baseline": 0.0649248,
+        "record_s": 0.0032703,
+        "candidate": 0.0999856
+      },
+      {
+        "record_s": 0.0022021,
+        "candidate": 0.0663044,
+        "baseline": 0.0544915
+      },
+      {
+        "baseline": 0.0686961,
+        "record_s": 0.003929,
+        "candidate": 0.0831503
+      },
+      {
+        "record_s": 0.0018611,
+        "candidate": 0.0823146,
+        "baseline": 0.0708538
+      },
+      {
+        "baseline": 0.0760608,
+        "record_s": 0.002654,
+        "candidate": 0.0509252
+      },
+      {
+        "record_s": 0.0030925,
+        "candidate": 0.0525984,
+        "baseline": 0.0573874
+      },
+      {
+        "baseline": 0.0804312,
+        "record_s": 0.0024471,
+        "candidate": 0.0725404
+      },
+      {
+        "record_s": 0.0018695,
+        "candidate": 0.0643457,
+        "baseline": 0.0612046
+      },
+      {
+        "baseline": 0.0433148,
+        "record_s": 0.0025615,
+        "candidate": 0.0704708
+      },
+      {
+        "record_s": 0.0025547,
+        "candidate": 0.0609042,
+        "baseline": 0.0466103
+      },
+      {
+        "baseline": 0.055756,
+        "record_s": 0.0035224,
+        "candidate": 0.0922588
+      },
+      {
+        "record_s": 0.0019547,
+        "candidate": 0.071147,
+        "baseline": 0.069805
+      },
+      {
+        "baseline": 0.0568766,
+        "record_s": 0.0148209,
+        "candidate": 0.0944427
+      }
+    ],
+    "batch": [
+      {
+        "record_s": 0.00362,
+        "candidate": 0.5227076,
+        "baseline": 0.6172261
+      },
+      {
+        "baseline": 0.4864462,
+        "record_s": 0.0042826,
+        "candidate": 0.4778491
+      },
+      {
+        "record_s": 0.0015283,
+        "candidate": 0.4218604,
+        "baseline": 0.4573597
+      },
+      {
+        "baseline": 0.3930729,
+        "record_s": 0.0052038,
+        "candidate": 0.4273247
+      },
+      {
+        "record_s": 0.0060066,
+        "candidate": 0.4185297,
+        "baseline": 0.3746981
+      },
+      {
+        "baseline": 0.3731733,
+        "record_s": 0.0014583,
+        "candidate": 0.3609316
+      },
+      {
+        "record_s": 0.0027067,
+        "candidate": 0.3661165,
+        "baseline": 0.3948221
+      },
+      {
+        "baseline": 0.3937951,
+        "record_s": 0.0015304,
+        "candidate": 0.3898157
+      },
+      {
+        "record_s": 0.0067319,
+        "candidate": 0.446014,
+        "baseline": 0.4117452
+      },
+      {
+        "baseline": 0.4402672,
+        "record_s": 0.0073089,
+        "candidate": 0.3890707
+      },
+      {
+        "record_s": 0.0014991,
+        "candidate": 0.3725157,
+        "baseline": 0.4561576
+      },
+      {
+        "baseline": 0.4934097,
+        "record_s": 0.0019739,
+        "candidate": 0.4699292
+      },
+      {
+        "record_s": 0.0282638,
+        "candidate": 0.57516,
+        "baseline": 0.5657189
+      },
+      {
+        "baseline": 0.5320038,
+        "record_s": 0.004371,
+        "candidate": 0.6194699
+      },
+      {
+        "record_s": 0.0075216,
+        "candidate": 0.5614323,
+        "baseline": 0.57304
+      },
+      {
+        "baseline": 0.4891479,
+        "record_s": 0.0029556,
+        "candidate": 0.4156884
+      }
+    ]
+  },
+  "simulated": {
+    "rows": 30000,
+    "days": 30,
+    "seconds": 4.373673114000212,
+    "daily_median_s": 0.020151594999788358,
+    "cumulative_s": 0.39335342300000775,
+    "sqlite_bytes": 11837440
+  },
+  "peak_mib": [
+    61.953125,
+    18.09765625
+  ]
+}

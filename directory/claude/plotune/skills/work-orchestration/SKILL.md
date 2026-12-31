@@ -11,6 +11,7 @@ The rules on approval, evidence and frozen baselines are in `requirements-govern
 
 | Goal | Skill |
 |---|---|
+| Autopilot delivery, standing teams and unattended engineering labs | `long-running-lab` |
 | A product idea, needs, Actors, Use Cases, first requirements | `idea-to-requirements` |
 | Write, revise, approve, baseline or verify | `requirements-governance` |
 | Review an inherited set | `existing-requirements-review` |

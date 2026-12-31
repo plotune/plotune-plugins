@@ -25,3 +25,5 @@
 ## 0.4.0 — Bundle optional iterative CAD, deterministic result reuse and passive workflow observation skills; preserve independent verification and role boundaries.
 
 ## 0.4.1 — Bundle guidance for local edits, solver initialization and independent review timing.
+
+## 0.5.0 — Bundle unattended delivery and requirements-led lab workflows with optional local tooling.

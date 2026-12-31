@@ -1,6 +1,6 @@
 ---
 name: requirements-cycle
-description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
+description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. For autopilot or requirements-led delivery also read long-running-lab. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
 ---
 
 # Requirements cycle
@@ -28,8 +28,10 @@ Use it for a feature or system goal, on a new or existing system. Handle a narro
 
 ## Before the loop
 
+For unattended delivery or a standing team, apply [long-running-lab](../long-running-lab/SKILL.md). An explicit autopilot delivery request is agreement to start ordinary reversible work on that deliverable with the existing tools, resources and permissions. Record the bounded plan and begin without waiting for another confirmation. Where no separate workers are authorized, use sequential passes and keep independent review pending if no independent reviewer is available. Existing project rules still apply. For requirements-led work, inventory the exact revisions and have Designer and Verify fill missing child requirements and linked cases before building the affected scope.
+
 1. **Read** the store, baselines, open findings, test state and code. Do not ask what they already answer.
-2. **Ask** only what is missing, together. Numeric limits are the user's decisions: propose one only when marked as a proposal.
+2. **Ask** only for missing decisions that block progress, together. Continue unaffected work. Numeric limits are the user's decisions: propose one only when marked as a proposal.
 3. **Propose the team plan**, in the same message if you like:
    - goal, **scope** (products and baselines, named) and the baseline to build on;
    - per role: runtime, model with a one-line reason, whether a stronger model may be used if it gets stuck, what it may write (commits included), and where its progress can be seen;
@@ -37,7 +39,7 @@ Use it for a feature or system goal, on a new or existing system. Handle a narro
    - the size of one iteration, small enough for one Verify review;
    - an end time or usage limit, if the user has one; where you cannot see usage, agree on a number of agents instead;
    - limits you can count (iterations, agents, long runs), and shared equipment or services with who uses them when and their cost if known.
-4. **Start no role before the user agrees** to the goal and the plan. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
+4. **Use only the agreed goal and plan**, including the bounded autopilot default above when applicable. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
 
 Use only models the host can launch. If the user names another, say so and ask.
 

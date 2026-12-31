@@ -25,3 +25,5 @@
 ## 0.13.0 — Add optional revision-safe CAD iteration, deterministic result reuse and passive workflow observability guidance. Route relevant skills and preserve current evidence in compact team handoffs.
 
 ## 0.13.1 — Clarify dependency checks for local edits, solver initialization and independent review timing.
+
+## 0.14.0 — Add long-running lab guidance, an opt-in local tool queue, restart checks and private reports.

@@ -15,6 +15,8 @@ Observation is part of delivery, not a new optimization objective. This standalo
 - Record only visible model turn/response or coding/tool elapsed time when the host actually exposes it; unknown means null. Do not infer hidden reasoning, claim unobserved gaps are model thinking, read private session internals, or persist raw prompts, arguments, credentials or unnecessary content. Store only approved pseudonymous IDs, sanitized names and pointers/hashes; never assume arbitrary text can be made safe by filtering.
 - Observations are not acceptance evidence by themselves. Keep independent roles, revised input identity, required analysis/tests, approvals and delivery criteria intact. Link real evidence separately and report failures honestly.
 
+For multi-day labs, use [long-running-lab](../long-running-lab/SKILL.md). Batch small observations at handoffs. Distinguish the frozen workload, stage, revision and independent acceptance. Keep a comparable baseline before enabling an optimization in an agreed pilot. Report daily local coverage and downtime where observed.
+
 ## Diagnose when asked
 
 Only diagnose optimization candidates on an explicit user request or where performance optimization is already an agreed part of scope. Otherwise report the normal delivery outcome; leave the records for later. A slow operation alone does not authorize unrequested changes to the agent, model, tools, workflow or product.
