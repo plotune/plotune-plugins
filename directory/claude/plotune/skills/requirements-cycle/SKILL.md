@@ -49,6 +49,8 @@ Start a role when its work is due, and run independent work in parallel. Without
 
 Only when a role has repeated dependent CAD or geometry operations, let it load `iterative-cad-workflow` for existing session reuse. Keep the same scope, handoff revisions, required analysis and independent verification; other roles need not load it.
 
+When a role has costly repeated deterministic work that may be equivalent across iterations, let it load `deterministic-result-reuse`. It must not substitute a cached result for a required new physical measurement or independent check.
+
 ## One iteration
 
 1. **Designer** writes the delta as Drafts, each with acceptance criteria, a verification method and its impact on existing records.

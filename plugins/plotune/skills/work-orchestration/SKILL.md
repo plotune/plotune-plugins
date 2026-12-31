@@ -40,6 +40,7 @@ Goals can run side by side. Delivery works against a fixed requirement revision 
 - A packet may name a frozen revision that is older than the live one. The work continues on the frozen scope only.
 - The subagent returns changes, affected IDs and revisions, tests run with their results, open problems and conflicts.
 - For a task with repeated dependent CAD or geometry operations, its worker can load `iterative-cad-workflow` to reuse an existing tool session. It owns that session; transfer revision-tagged durable artifacts, not mutable interpreter state. A change in geometry or software/configuration invalidates dependent results. Other tasks need not load this skill.
+- Only for costly repeated deterministic computations, a worker can load `deterministic-result-reuse` to find completed equivalent results. Link immutable origin artifacts and revisions; recheck requirements/evidence independently and never present a reused result as a new execution or measurement.
 
 ## Merging results
 

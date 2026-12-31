@@ -22,4 +22,4 @@
 
 ## 0.3.1 — Add Antigravity plugin manifest (.antigravity-plugin/plugin.json) and mcp_config.json
 
-## 0.4.0 — Bundle optional iterative CAD workflow guidance.
+## 0.4.0 — Bundle optional iterative CAD workflow and validated deterministic result reuse guidance.

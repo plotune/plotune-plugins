@@ -6,6 +6,7 @@
       "paths": [
         "skills/automotive-profiles",
         "skills/change-impact",
+        "skills/deterministic-result-reuse",
         "skills/existing-requirements-review",
         "skills/idea-to-requirements",
         "skills/iterative-cad-workflow",

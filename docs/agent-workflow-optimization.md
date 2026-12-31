@@ -43,7 +43,7 @@ Use a benign, rights-cleared fixture with a single baseline and explicit success
 | W04 | Mixed design → analysis → software → analysis → design (synthetic tool-level fixture implemented; actual agent A/B still pending) | Existing skills vs narrowly scoped optional guidance, same model/effort/runtime/fixture, equal budgets; randomize run order if feasible | Whole-loop time, tool/model cost and output correctness; exact input/output revision IDs; verify that a changed dependency causes rerun, independent review stays independent, restart recovers, and no stale result is accepted. |
 | W05 | Repeated tools and context | Fresh startup vs existing supported batch/warm context; compact handoffs vs repeated full context only when authoritative sources remain accessible | Tool startup, file transfer, model time/tokens, first/next operation latency, total time; no missing requirements, findings, evidence or scope. Keep cross-agent writer ownership. |
 | W06 | Repeated data parsing | Baseline parser vs reuse/indexed reading on representative benign datasets under identical output obligations | Wall time, p50/p95, memory, cold/warm behavior, exact row/sample/event identity and order, round-trip and malformed inputs. No change to documented data semantics. |
-| W07 | Repeated analysis | Full recomputation vs reuse of proven unchanged inputs/results; keep separate fresh verification | Same required results, units/tolerance and versions; changed dependency, failed run and restart tests. Time separately from solver/model work; report retained versus recomputed evidence. |
+| W07 | Repeated deterministic computation (tool-level fixture measured; agent A/B pending) | Already-warm, revision-aware workflow vs same work plus checked result reuse; keep fresh independent verification | Same required results, units/tolerance and versions; changed dependencies, failed and tampered entries. Report full wall time and measured hit rate. |
 
 A candidate may be rejected even if faster when correctness, provenance, portability, memory, resource contention or independent verification regress. Do not set a universal percentage target before seeing the workload.
 
@@ -64,6 +64,88 @@ The [reproducible mixed workflow fixture](../benchmarks/iterative-cad/README.md)
 
 **Repository validation:** manifests/catalogs, skill frontmatter, eval format, offline MCP URLs, adapter consistency, bundle sync, gateway tool names and Claude directory sync passed; 226 tool tests, 12 OpenCode adapter tests, 171 Plotune tests (2 skipped) and 14 portable requirement tests completed successfully. OpenAI ZIP package validated (68 files, includes the optional skill). Claude Code and Antigravity validator binaries were unavailable; the two new model behavior cases have not been executed. The branch stays draft until actual agent behavior and independent review are evaluated.
 
+
+## W07 — deterministic result reuse on the warm baseline
+
+### Research and scope
+
+Existing tools already address this problem; no product wrapper or new dependency is justified by a
+synthetic result. [Snakemake between-workflow caching](https://snakemake.readthedocs.io/en/stable/executing/caching.html)
+keys eligible, explicitly declared work on inputs, parameters and software/environment; its docs describe
+between-workflow reuse as experimental and warn that the shared local cache is not for private data.
+[Nextflow caching and resuming](https://docs.seqera.io/nextflow/cache-and-resume) requires matching task identity,
+preserved outputs and a successful prior task. Its [cache modes](https://docs.seqera.io/nextflow/reference/process/directives/cache)
+distinguish default file metadata from deep content identity; a metadata-only key is not sufficient when
+bytes can change without mtime/size changing. Use an existing supported tool and correct mode, not a duplicate
+framework. [OpenFOAM time controls](https://www.openfoam.com/documentation/user-guide/6-solving/6.1-time-and-data-inputoutput-control)
+can restart an existing calculation at a saved point; that is not proof of equivalence of another computation.
+These mechanisms were researched from their documentation, not executed here: none was installed in the
+test environment. No actual production repeat/hit-rate or reliable per-job timing trace has been measured.
+
+The [optional deterministic-result-reuse skill](../plugins/plotune-requirements/skills/deterministic-result-reuse/SKILL.md)
+is standalone Markdown and only routed from the existing orchestration skills when expensive deterministic
+work may repeat. It prefers the existing runner or trusted immutable run artifacts, requires complete effective
+input identity and validated output integrity, keeps origin and independent verification, and never treats
+cached results as a fresh computation or physical experiment. It is not a new runtime, cache service or
+mandatory CAD context. The already unreleased 0.13.0/0.4.0 draft versions remain; changelog and generated copies
+are updated within the same draft (no separate publication).
+
+### Measured incremental experiment (2026-12-31)
+
+[Reproducible fixture and checks](../benchmarks/deterministic-reuse/README.md), Linux x86-64, Python 3.12.16,
+NumPy 2.3.5. Both variants use the same already-imported warm process, revision tags, exact input hashes,
+file exchange, and fresh independent verifier per six-task workflow batch. This is an incremental comparison
+on the warm/batched principle demonstrated by W04, **not** a rerun on the CAD fixture or another cold-process
+comparison. Seven synthetic 384×384 float64 arrays (~1.18 MB each) feed periodic numerical smoothing, 180 steps
+per task except one changed configuration. A batch of six distinct inputs first fills an empty result store,
+the next batch repeats all six, and the last has three exact repeats and three changed inputs/configuration/
+software revision labels. The tool-version and software-source identity mutation tests exercise the key
+boundary, not a real installed executable upgrade. Three paired sequences, alternating mode order, 18
+independently verified tasks per sequence. Input generation and producer import are outside the timed region;
+verification subprocess startup is included identically.
+
+| Workload | Actual hits | Warm no-reuse samples (s) / median | Warm + checked reuse samples (s) / median | Median change |
+|---|---:|---|---|---|
+| Empty cache / all miss | 0/6 | 2.197, 2.189, 2.189 / **2.189** | 2.413, 2.177, 2.191 / **2.191** | ~flat (+0.1%; creation still costs time) |
+| Fully repeated | 6/6 | 2.163, 2.209, 2.170 / **2.170** | 0.335, 0.270, 0.275 / **0.275** | 87.3% lower |
+| Partly changed | 3/6 | 2.057, 2.226, 2.334 / **2.226** | 1.300, 1.197, 1.224 / **1.224** | 45.0% lower |
+| Whole timed sequence | 9/18 | 6.417, 6.624, 6.693 / **6.624** | 4.048, 3.644, 3.691 / **3.691** | **44.3% lower (1.795×)** |
+
+The equivalent verified numerical tasks/hour based on median 18-task sequences is about 9,782 → 17,558.
+This is the arithmetic equivalent of the controlled short run, **not** a measured hour of autonomous engineering,
+collective agents or RL. The 50% hit rate was deliberately constructed; real hit-rate and break-even are unknown.
+Do not add or multiply the previous CAD speedups.
+
+Candidate median phase cost, milliseconds per six-task batch (each phase median separately, not necessarily
+summable; baseline independent verification and input hash retained):
+
+| Phase | All miss (0 hits) | Full repeat (6 hits) | Partial (3 hits) |
+|---|---:|---:|---:|
+| Read input | 2.16 | 4.07 | 2.96 |
+| Input hash + key | 6.33 | 5.75 | 5.63 |
+| Metadata lookup | 0.78 | 0.87 | 0.53 |
+| Payload read + integrity | 0 | 7.64 | 3.84 |
+| Compute | 1879.73 | 0 | 921.33 |
+| Output hash + required write | 9.55 | 10.76 | 10.60 |
+| Fresh independent verifier | 278.69 | 246.83 | 287.68 |
+| Publish verified misses | 19.10 | 0 | 4.12 |
+
+For comparison, the no-reuse median input hash+key was 6.01/5.92/5.90 ms; compute
+1872.12/1864.70/1892.42 ms; independent verification 299.04/284.87/311.90 ms for the same three cases.
+The independent check is intentionally the dominant cost on all hits; it was not skipped. It uses a separate
+fresh process and an independent Fourier solution with declared numerical tolerance (rtol/atol 2e-12),
+checking shape, dtype, finite values, source identity, output hash and numeric result. All compared result
+SHA-256 digests and deterministic run manifests match exactly. Execution provenance records differ explicitly:
+newly computed versus reused, with origin. The negative checks proved same-size/same-mtime changed input bytes
+miss; seed/config/software/tool identity changes invalidate; failed, malformed, incomplete, missing or stale
+entries miss; tampered payload fails hash check and recalculates; even an altered payload with a rewritten
+checksum fails the independent numerical oracle; failed compute/validation does not publish a result.
+The benchmark's trusted private single-writer store is not production caching code or a security/concurrency,
+durability, ACL, eviction or cross-machine portability test. No physical measurements were performed or replayed
+as current evidence; no agent/model/solver workload or long-run memory cost measured. Native Snakemake/Nextflow/
+OpenFOAM behavior and the new agent behavior eval cases remain unverified.
+
+**W07 repository validation:** eight static manifest/skill/eval/MCP/adapter/bundle/gateway/directory checks passed; 226 tool tests, 12 adapter tests, 171 Plotune tests (2 skipped) and 14 portable requirements tests reran successfully. OpenAI package validated (69 files including both optional skills). The new positive/boundary behavior cases are structurally valid, not executed model evals; Claude Code and Antigravity binaries unavailable. The existing unreleased version bump is still checked against main.
 
 ## Continuing the draft
 
