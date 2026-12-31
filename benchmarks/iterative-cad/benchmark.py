@@ -259,7 +259,7 @@ def main():
                 print(f"{i+1} {mode}: {seconds:.3f}s", flush=True)
         folder = root / "restart"
         folder.mkdir()
-        seconds, outputs, statuses = execute(folder, "persistent", restart=True)
+        restart_case_total, outputs, statuses = execute(folder, "persistent", restart=True)
         assert (outputs, statuses) == reference
         # Negative cases: stale inputs reject; tampered software/geometry
         # artifacts are not silently reused even on an otherwise current rev.
@@ -275,7 +275,7 @@ def main():
         "wall_seconds": timings, "medians": medians,
         "reduction_pct": 100 * (1 - medians["persistent"] / medians["cold"]),
         "equal_artifacts_excluding_step_header": len(reference[0]),
-        "restart_seconds_not_in_timing": seconds,
+        "restart_case_total_wall_seconds": restart_case_total,
         "checks": ["stale software", "stale geometry", "missing analysis",
                    "STEP roundtrip", "three independent checks", "killed console restart",
                    "software hash mismatch", "geometry hash mismatch"],
