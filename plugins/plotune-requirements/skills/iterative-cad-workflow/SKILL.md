@@ -20,6 +20,10 @@ Keep the user's CAD tools and deliverable formats. This skill works standalone; 
 3. Checkpoint only completed operations. If an operation fails, the session dies, the task changes or a state check fails, discard questionable mutable state, reload the last known checkpoint, compare against the current revisions and resume or rerun. Close the session at the end; use bounded memory and duration.
 4. Keep worker writers and mutable sessions separate. Handoff the exact revisions, durable artifacts, validation results, unresolved findings and pointers to the authoritative state; don't rely on another worker seeing your interpreter. Independent verification uses current inputs and its own evidence, not the designer's or builder's cached conclusions.
 
+## Local edits
+
+For a repeated assembly or simulation, map each output to the parts, interfaces and settings it reads. Follow changed dependencies through the whole chain. For example, resizing a passage invalidates its solid, mesh, flow result and any shared downstream analysis. A separate passage can retain verified artifacts only when its inputs and boundary conditions are demonstrably independent. Shared pressure, contact or load constraints can couple both. If the dependency map is incomplete, rebuild the uncertain scope. Check the assembled result on the current revision every time.
+
 ## Verify the gain
 
 When optimization is explicitly requested or already delegated, compare the same work and output obligations with and without reuse: wall time, startup/parse time where measurable, memory and failures. Check output equivalence or pre-agreed tolerances, input changes, stale-result rejection and restart. Do not skip a required analysis or change acceptance criteria for speed. Report measured local savings separately from total design/analysis/software-loop performance.

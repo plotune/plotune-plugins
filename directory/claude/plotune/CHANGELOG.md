@@ -23,3 +23,5 @@
 ## 0.3.1 — Add Antigravity plugin manifest (.antigravity-plugin/plugin.json) and mcp_config.json
 
 ## 0.4.0 — Bundle optional iterative CAD, deterministic result reuse and passive workflow observation skills; preserve independent verification and role boundaries.
+
+## 0.4.1 — Bundle guidance for local edits, solver initialization and independent review timing.
