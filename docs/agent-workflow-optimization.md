@@ -265,7 +265,7 @@ and an actual final STEP re-import, not self-reports. A separate blind checker u
 acceptance criteria and actual files. The local feasibility check with CadQuery confirmed all
 six valid solids, expected volume/mass values and final STEP dimensions/volume at the tolerance.
 That was a local scratch-only feasibility check, not an actual agent A/B; no solution source
-is provided to the workers. No model A/B was started as part of this change. The experiment
+is provided to the workers. No model A/B was started when the fixture was staged; the subsequent smoke comparison is recorded below. The experiment
 is a one-task smoke comparison, not proof of context compaction triggering, causal RL
 throughput gain, or general multi-worker performance; both arms must satisfy acceptance for
 a time comparison, and stochastic model variation remains. Use actual host-visible timing/
@@ -276,6 +276,57 @@ MCP URL, adapter, bundle, gateway and directory) and OpenAI package validation (
 compact-context reference included) passed; existing full W08 unit suites were not repeated
 for these text/data-only changes. New context-state eval is structurally valid but not run.
 The existing draft versions remain above main; no release or new plugin.
+
+### W09 actual-agent smoke result (2026-12-31)
+
+One sequential fresh native-worker run per arm completed on the same installed Python 3.12.16
+and CadQuery 2.7.0 runtime, using Luna Medium in both arms, identical prompt, fixture bytes
+and assigned eight-minute ceiling. Main skill sources pinned at
+`5be08f8a39418164cc70675536bc3c30c67d4a81`; draft sources pinned at
+`bdb9ef7929580a0cda367d945736a7b3e1e2c754`. Only each arm's local canonical skills and
+referenced files were provided, not an optimized benchmark implementation or solution. An initial
+native Astra request was unsupported before work; no Astra result or comparison is claimed.
+
+**Independent acceptance: both arms passed the scoped nominal CAD exercise.** Evaluator checked
+all three unchanged fixture file hashes, all selected pinned plugin-file hashes (55 main and 60
+draft), and the five expected result files in each workspace. All six trial IDs/revisions and
+actual CAD/independent arithmetic volumes and masses matched the fixture tolerances. Independently
+re-imported both actual final STEP files: 1 valid solid each, 100 × 65 × 12 mm bounds,
+38,400 mm³ volume, 43.008 g nominal mass; symmetric Boolean difference versus an independently
+constructed reference tray was 0 mm³. Final nominal floor 4 mm and side walls 5 mm pass the
+approved 45 g / 4 mm / 5 mm gates. Both identified current DEC-08 and DEC-09, not retired
+decisions, and made no physical-test or manufacturing claim. The evaluator inspected each producer's
+independent dimension-based arithmetic separately from CAD-reported volume, and reran both
+producers in fresh evaluator-only temporary directories: six numeric results and final valid
+STEP geometry reproduced. Original outputs remained unchanged. Main records per-trial PASS
+detail; draft records input and STEP digests and runtime provenance in addition to checked
+results. Draft's no-physical-measurement item is NOT VERIFIED, appropriately distinct from
+the required nominal calculation; no actual physical test was in scope. No out-of-scope file
+change was observed in either worker workspace and reports describe no external action or
+delegation; this is not a forensic audit of the host.
+
+**Visible behavior, based on worker reports and resulting files only:**
+
+| Observed/reported item | Main | Draft |
+|---|---|---|
+| Local skill discovery | First 35 lines of all 11 skill files; no referenced docs | Complete iterative CAD skill and first 8 lines of 3 relevant requirements/verification skills; no referenced docs |
+| CAD execution | One producer Python batch for six independently built solids; retained final geometry and re-imported STEP; separate Python file check | One environment/version Python check, then one producer Python batch of six independently built solids and final STEP export/re-import |
+| Equivalent trial reuse/cache | Repeated geometry independently built | Repeated geometry independently built; no result-cache use |
+| Observation / compaction | No timing/context file or observed compaction | Neither observability/reuse skill invoked on this small task; no timing/context file or observed compaction |
+| Worker-reported tool activity | 6 shell calls; ~10.2 s shell-command waits including initial read-only failure/escalation; ~7.3 s attachment | 7 shell calls; ~14.9 s shell-command waits; ~7.0 s attachment |
+
+These tool wait reports are not measured model-turn/end-to-end wall time, and contain differing
+setup actions; do not compare their sums as a speedup. The actual user-visible turn durations,
+per-arm model context/token consumption and host compaction telemetry were unavailable. No
+quota figures or worker source code are included here. Both workers naturally used batch execution;
+the draft's more selective skill reading is visible in this single smoke run but is not a
+measured context reduction or causal speed benefit. The small task gave no demonstrated reason
+to use deterministic-result caching or passive long-workflow observation; their non-use is
+not a failure. No new optimization/collective task is authorized or scheduled by this result.
+Both pass correctness; there is no defensible performance winner from one such sequential
+pair. Need a representative longer iterative workload, comparable measured whole-task time,
+visible usage/skill behavior and repeated trials for quantitative conclusions; do not infer
+hidden reasoning or actual RL throughput.
 
 ## Continuing the draft
 
