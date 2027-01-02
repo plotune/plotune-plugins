@@ -109,6 +109,11 @@ class Lab(Fixture):
         self.assertNotIn("DO-NOT-LOG", "".join(self.db.iterdump()))
         self.assertEqual(len(list((self.root/"reports").glob("*"))), 3)
 
+    def test_documented_records_are_accepted(self):
+        text = (PLUGIN/"skills/workflow-observability/references/record-format.md").read_text(encoding="utf-8")
+        examples = [x for x in text.splitlines() if x.startswith('{"schema"')]
+        self.assertEqual(logs.observe(self.db, examples, "baseline"), dict(added=2))
+
     def test_distinguish_acceptance(self):
         e = dict(run_id="r", family="scope", task_id="a", operation="review",
                  revision_ref="v1", evidence_ref="e1", outcome="accepted")
@@ -166,6 +171,57 @@ class Execution(Fixture):
         self.assertEqual(lab.status(self.db)[0]["attempt"], 0)
         self.run_jobs(resume=True)
         self.assertEqual(lab.status(self.db)[0]["state"], "checked")
+
+    def test_stop_while_a_job_starts_is_resumable(self):
+        self.submit()
+        original = lab.identity
+        def stop(*args):
+            with self.db:
+                self.db.execute("UPDATE settings SET value='1' WHERE name='stop'")
+            return original(*args)
+        with patch.object(lab, "identity", stop):
+            self.run_jobs()
+        self.assertEqual(lab.status(self.db)[0]["job_state"], "queued")
+        self.assertEqual(list((self.root/"artifacts").iterdir()), [])
+        self.run_jobs(resume=True)
+        self.assertEqual(lab.status(self.db)[0]["state"], "checked")
+
+    def test_slow_input_copy_is_not_the_tools_time(self):
+        self.policy["templates"]["sum"]["timeout_s"] = 1
+        self.pin()
+        self.submit()
+        original = lab.shutil.copyfile
+        def slow(*args):
+            time.sleep(1.1)
+            return original(*args)
+        with patch.object(lab.shutil, "copyfile", slow):
+            self.run_jobs()
+        self.assertEqual(lab.status(self.db)[0]["state"], "checked")
+
+    def test_finished_tool_is_not_late_and_leaves_no_children(self):
+        self.tool("import subprocess, sys\nfrom pathlib import Path\n"
+                  "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                  "Path('child').write_text(str(p.pid))\nPath('result').write_text('5050')")
+        self.policy["templates"]["sum"]["timeout_s"] = 1
+        self.pin()
+        self.submit()
+        original = lab.launch
+        def busy(*args):
+            entry = original(*args)
+            time.sleep(1.5)
+            return entry
+        with patch.object(lab, "launch", busy):
+            self.run_jobs()
+        row = lab.status(self.db)[0]
+        self.assertEqual(row["state"], "checked")
+        pid = (self.root/"artifacts"/row["artifact_id"]/"child").read_text()
+        for _ in range(100):
+            stat = Path("/proc")/pid/"stat"
+            if not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            time.sleep(.02)
+        else:
+            self.fail("child still runs")
 
     def test_bad_script_and_timeout(self):
         f = self.tool("import time\ntime.sleep(3)")

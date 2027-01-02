@@ -22,6 +22,10 @@ now = time.time_ns
 MIB = 1024*1024
 
 
+class Withdrawn(Exception):
+    """A claimed job must not start now. It goes back to the queue."""
+
+
 def number(x, low=1, high=10**9):
     check(type(x) is int and low <= x <= high, "number outside approved limits")
     return x
@@ -130,7 +134,11 @@ def capacity(policy):
     if (cg/"memory.max").is_file():
         limit = (cg/"memory.max").read_text().strip()
         if limit != "max":
-            mem = min(mem, (int(limit)-int((cg/"memory.current").read_text()))//MIB)
+            used = int((cg/"memory.current").read_text())
+            if (cg/"memory.stat").is_file():  # unused file cache is given back when needed
+                used -= next((int(s.split()[1]) for s in (cg/"memory.stat").read_text().splitlines()
+                              if s.startswith("inactive_file ")), 0)
+            mem = min(mem, (int(limit)-used)//MIB)
     return min(cpu, policy["cpu"]), max(0, mem)
 
 
@@ -245,16 +253,18 @@ def launch(root, db, r, j, t, lock, cpus, reuse, deadline):
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     # Single-threaded supervisor. The inherited lock survives parent loss.
-    check(time.monotonic()+t["timeout_s"] <= deadline, "deadline too close")
-    check(db.execute("SELECT value FROM settings WHERE name='stop'").fetchone()[0] == "0"
-          and db.execute("SELECT state FROM runs WHERE id=?", (run,)).fetchone()[0] == "active",
-          "dispatch withdrawn")
+    if (time.monotonic()+t["timeout_s"] > deadline
+            or db.execute("SELECT value FROM settings WHERE name='stop'").fetchone()[0] != "0"
+            or db.execute("SELECT state FROM runs WHERE id=?", (run,)).fetchone()[0] != "active"):
+        shutil.rmtree(folder)
+        raise Withdrawn
     entry["proc"] = subprocess.Popen(
         [t["program"], "-I", "-B", "tool.py", str(j["value"])], cwd=folder,
         env={"PATH": os.defpath, "HOME": str(folder), "TMPDIR": str(folder),
              "OMP_NUM_THREADS": str(t["cpu"]), "OPENBLAS_NUM_THREADS": str(t["cpu"])},
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         preexec_fn=limits, start_new_session=True, pass_fds=(lock.fileno(),))
+    entry["launched"] = time.monotonic_ns()  # copying the inputs is not the tool's time
     return entry
 
 
@@ -321,13 +331,14 @@ def finish(root, db, entry, status, clock_id, metrics):
 def reap(entry, cancel=None):
     proc = entry["proc"]
     if proc is None:
-        return cancel or "completed", {}
-    if cancel:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-    pid, status, usage = os.wait4(proc.pid, 0 if cancel else os.WNOHANG)
-    if not pid:
+        return "completed", {}
+    if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+        cancel = None  # it ended by itself before the request
+    elif not cancel:
         return None, {}
+    with contextlib.suppress(ProcessLookupError):  # also children that outlive the tool
+        os.killpg(proc.pid, signal.SIGKILL)
+    _, status, usage = os.wait4(proc.pid, 0)
     proc.returncode = os.waitstatus_to_exitcode(status)
     return cancel or ("failed" if proc.returncode else "completed"), dict(
         producer_cpu_ns=int((usage.ru_utime+usage.ru_stime)*1e9),
@@ -389,7 +400,7 @@ def supervise(root, db, policy, approval, seconds, resume=False, reuse=False,
                 for e in active[:]:
                     stale = db.execute("SELECT state FROM runs WHERE id=?",
                                        (e["run"]["id"],)).fetchone()[0] != "active"
-                    late = time.monotonic_ns()-e["clock"] > e["template"]["timeout_s"]*10**9
+                    late = e["proc"] and time.monotonic_ns()-e["launched"] > e["template"]["timeout_s"]*10**9
                     cancel = "stale" if stale else "cancelled" if stopping else "timeout" if late else None
                     status, usage = reap(e, cancel)
                     if status:
@@ -431,6 +442,12 @@ def supervise(root, db, policy, approval, seconds, resume=False, reuse=False,
                         continue
                     try:
                         e = launch(root, db, r, j, t, lock, cpus[:t["cpu"]], reuse, deadline)
+                    except Withdrawn:
+                        with db:
+                            db.execute("""UPDATE jobs SET state=CASE WHEN EXISTS(SELECT 1 FROM runs
+                                WHERE id=? AND state='active') THEN 'queued' ELSE 'stale' END
+                                WHERE run=? AND name=?""", (r["id"], r["id"], j["name"]))
+                        continue
                     except (OSError, ValueError, subprocess.SubprocessError):
                         with db:
                             db.execute("UPDATE jobs SET state='failed' WHERE run=? AND name=?",

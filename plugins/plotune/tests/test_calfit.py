@@ -205,6 +205,35 @@ class CalfitTest(unittest.TestCase):
         measured = calfit.load_recording(self.dir / "r4.csv", json.loads(job.read_text()) | {"signals": {"x": {"channel": "x"}}}, False)[0][0]["m"]
         self.assertEqual([int(np.isfinite(measured[o]).sum()) for o in ("z", "w")], [400, 200])
 
+    def test_a_short_stretch_counts_without_a_memory(self):
+        for k in range(5):
+            t = np.concatenate([np.arange(300.0), np.arange(310.0, 319.0), np.arange(329.0, 700.0)])
+            x = self.random.uniform(0, 30, len(t))
+            self.csv(f"r{k}.csv", time=t, x=x, z=3 * x + 500 * ((k == 4) & (t > 305) & (t < 325)))
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"z": {"channel": "z", "tolerance": 1, "max_error": 10}}, fit=[{"name": "C_C", "start": 2}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        self.assertEqual(self.run_tool("check", job)[0], 1)
+
+    def test_a_model_with_and_without_a_memory_is_refused(self):
+        job = self.map_job()
+        with (self.dir / "model.py").open("a", encoding="utf-8") as f:
+            f.write("\ndef start(u, measured, cal):\n    return {}\n")
+        code, out = self.run_tool("fit", job)
+        self.assertEqual(code, 2, out)
+        self.assertIn("has predict and also start or step", out)
+
+    def test_cells_that_kept_a_high_start_value_do_not_hide_an_unsure_small_one(self):
+        for k in range(5):
+            x = self.random.uniform(0, 13, 60)
+            self.csv(f"r{k}.csv", time=np.arange(60.0), x=x, z=np.interp(x, X, [2, 2, 2, 2]) + self.random.normal(0, 8, 60))
+        job = self.job('def predict(u, cal):\n    return {"z": cal.curve("C_CURVE", u["x"])}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"z": {"channel": "z", "tolerance": 20}}, fit=[{"name": "C_CURVE", "x": X, "start": [5, 5, 190, 190]}])
+        code, out = self.run_tool("fit", job)
+        self.assertEqual(code, 0, out)
+        v = self.result()["values"]["C_CURVE"]
+        self.assertEqual(v["flag"], ["check", "check", "start value", "start value"])
+
     def test_one_averaged_row_per_operating_point_is_too_little(self):
         x, y = (a.ravel() for a in np.meshgrid(X, Y))
         for k in range(5):

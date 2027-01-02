@@ -45,7 +45,7 @@ Do not guess 4 or 5 silently. State what you assumed.
 
 ## What the report means
 
-Every value is either pinned by the recordings or **marked `!`: the engineer must check it**. There is one test. ± is how far the value can be off, as far as the recordings tell, and the mark is set when ± is more than a quarter of the value or more than half of its limits. A value that too few recordings reach (less than 20 samples right at a table cell, or only one recording) keeps its start value and has the mark too.
+Every value is either pinned by the recordings or **marked `!`: the engineer must check it**. There is one test. ± is how far the value can be off, as far as the recordings tell, and the mark is set when ± is more than a quarter of the value or more than half of its limits. In a curve or map, a cell much smaller than the rest is judged against a tenth of the mean of the fitted cells, so read its ± yourself. A value that too few recordings reach (less than 20 samples right at a table cell, or only one recording) keeps its start value and has the mark too.
 
 ± is the larger of twice the standard error and how far the value moves in the cross-validation, where each fit leaves out a third of the recordings and begins from other start values. It is the whole range of the limits where the recordings do not pin the value at all: no output reacts to it, the data only says at least or at most this, it ended at its limit, the model switches or rounds with it, or it was not fitted in every one of those fits.
 
@@ -56,7 +56,7 @@ What to do about a marked value:
 - When two values trade off against each other, fix one of them at a known value.
 - When it stands at its limit, the limit is wrong or the formula lacks an effect. For a threshold, try several start values and compare the cross-validated errors.
 
-A value without the mark can still be wrong when the formula is wrong. And ± is somewhat small when only two or three recordings reach a value, or when the measured start state is noisy: in tests with a known answer, some unmarked values were 1 to 3% off with a ± below that.
+A value without the mark can still be wrong when the formula is wrong. And ± is somewhat small when only two or three recordings reach a value, or when the measured start state is noisy: in tests with a known answer, some unmarked values were 1 to 3% off with a ± below that. With a limit in the formula, above all with noisy recordings, single unmarked values were 30 to 50% off: compare cells near a limit, and cells much smaller than the rest of the table, with their neighbours and the old values.
 
 - `calibration-rejected.dcm` means the values failed: no better than the start values, outside the tolerance more than half the time, an error above `max_error`, or moments where the model gives no number. Say so first. Never rename it.
 - "Accepted" only means better than the start values, inside the tolerance at least half the time and inside every `max_error`. Pass on the rest of that line too: the share inside the tolerance and any output that got worse.

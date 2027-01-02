@@ -3,14 +3,14 @@
 Use already available equivalent project metadata, or append one JSON object per meaningful boundary
 to a worker-owned JSONL file in the authorized project scope. No dedicated telemetry service is
 required. Record only safe generated/project IDs and permitted artifact pointers; prefer hashes or
-repository-relative references at exact revisions when paths contain private details. Keep distinct
+short labels at exact revisions over paths. Keep distinct
 worker writers, record limits and retention within the project agreement. Do not store full code,
 source content, arbitrary process arguments, environment dumps, user messages or tokens.
 
 Example (synthetic identifiers and observations; null indicates not observed):
 
 ```json
-{"schema":1,"run_id":"run-01","worker_id":"worker-a","task_id":"analysis-03","revision_ref":"design-r2","operation":"numeric-analysis","tool":"local-solver","tool_version":"1.2","code_ref":"analysis.py@approved-revision","artifact_ref":"artifact-19","dependency_ids":["design-02"],"clock_domain":"worker-a-session-01","start_offset_ns":1000000000,"elapsed_ns":2400000000,"outcome":"completed","evidence_ref":"verification-8","observed_scope":"worker-process","queue_wait_ns":null,"producer_cpu_ns":1200000000,"producer_rss_high_water_bytes":null,"os_io_bytes":null,"cache_status":"miss","model_turn_ns":null}
+{"schema":1,"run_id":"run-01","worker_id":"worker-a","task_id":"analysis-03","revision_ref":"design-r2","operation":"numeric-analysis","tool":"local-solver","tool_version":"1.2","code_ref":"analysis-r2","artifact_ref":"artifact-19","dependency_ids":["design-02"],"clock_domain":"worker-a-session-01","start_offset_ns":1000000000,"elapsed_ns":2400000000,"outcome":"completed","evidence_ref":"verification-8","observed_scope":"worker-process","queue_wait_ns":null,"producer_cpu_ns":1200000000,"producer_rss_high_water_bytes":null,"os_io_bytes":null,"cache_status":"miss","model_turn_ns":null}
 ```
 
 Use a permitted `*_ref` or a `*_sha256` digest of the actual revision/artifact/evidence (code and input as applicable); no need to duplicate both. An unknown identifier stays null. `artifact_bytes` can describe the artifact size but is not OS I/O. Record the UTC start/end if supplied by the host instead of local monotonic offsets, but do not

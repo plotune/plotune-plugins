@@ -42,7 +42,7 @@ python scripts/lab_demo.py > "$LAB/policy.json"
 sha256sum "$LAB/policy.json"
 ```
 
-Only a trusted operator or an already authorized lead may approve a policy. Inspect the policy, both scripts, their tools and their resource limits once. Store the approved SHA-256 in trusted configuration outside agent job submissions. Do not recompute approval from a mutable file every time. For the demonstration set APPROVED to that reviewed digest. Production labs use their own reviewed policy and job plans.
+The user approves a policy, or names who may approve it for them. An agent never approves a policy it wrote or will run under without that. Inspect the policy, both scripts, their tools and their resource limits once. Store the approved SHA-256 in trusted configuration outside agent job submissions. Do not recompute approval from a mutable file every time. For the demonstration set APPROVED to that reviewed digest. Production labs use their own reviewed policy and job plans.
 
 ```sh
 python scripts/lab.py --root "$LAB" submit --policy "$LAB/policy.json" --approve-sha256 "$APPROVED" --job examples/lab-job.json

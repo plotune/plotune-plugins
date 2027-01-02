@@ -1,6 +1,6 @@
 ---
 name: requirements-cycle
-description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. For autopilot or requirements-led delivery also read long-running-lab. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
+description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. For unattended or multi-day delivery also read long-running-lab. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
 ---
 
 # Requirements cycle
@@ -39,7 +39,7 @@ For unattended delivery or a standing team, apply [long-running-lab](../long-run
    - the size of one iteration, small enough for one Verify review;
    - an end time or usage limit, if the user has one; where you cannot see usage, agree on a number of agents instead;
    - limits you can count (iterations, agents, long runs), and shared equipment or services with who uses them when and their cost if known.
-4. **Use only the agreed goal and plan**, including the bounded autopilot default above when applicable. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
+4. **Start no role before the user agrees** to the goal and the plan. The only exception is an explicit autopilot delivery request, within the bounded default above. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
 
 Use only models the host can launch. If the user names another, say so and ask.
 

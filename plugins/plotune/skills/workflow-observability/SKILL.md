@@ -1,6 +1,6 @@
 ---
 name: workflow-observability
-description: Use for agreed long or iterative engineering workflows, multiple-worker handoffs, or explicit requests to diagnose workflow timing from observed records. Collect lightweight operation evidence without changing the task, and identify measured bottlenecks if asked. Not for short one-off tasks or unsolicited self-optimization.
+description: Use for agreed long or iterative engineering work with several workers, or explicit requests to diagnose workflow timing from observed records. Collect lightweight operation evidence without changing the task, and identify measured bottlenecks if asked. Not for short one-off tasks or unsolicited self-optimization.
 ---
 
 # Workflow observability

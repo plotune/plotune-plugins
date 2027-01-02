@@ -70,7 +70,7 @@ shown separately. [Paired times](timings.csv) include all 48 measured pairs.
 | Incremental | 2 | 0.289 (0.257–0.396) | 0.205 (0.175–0.236) |
 | Warm | 1 | 0.281 (0.248–0.374) | 0.283 (0.211–0.330) |
 | Warm | 2 | 0.286 (0.256–0.371) | 0.261 (0.254–0.290) |
-| Event | 1 | 0.292 (0.277–0.400) | 0.257 (0.219–0.366) |
+| Event | 1 | 0.292 (0.277–0.399) | 0.257 (0.219–0.366) |
 | Event | 2 | 0.314 (0.245–0.344) | 0.248 (0.232–0.295) |
 
 Across both batches, the ratio of pooled medians gives 39.1% less time for

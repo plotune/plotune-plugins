@@ -633,7 +633,7 @@ def load_recording(path, job, memory=True):
     ready = (np.all if memory else np.any)([np.isfinite(v) for v in m.values()], axis=0)
     parts, name = [], Path(path).name
     for i, stop in zip(following(ready), ends):
-        if stop - i >= 10:
+        if stop - i >= (10 if memory else 1):  # a model with a memory needs a stretch to run in
             part = name if not parts else f"{name}#{len(parts) + 1}"
             parts.append({"name": part, "file": name, "t": grid[i:stop],
                           "u": {k: v[i:stop] for k, v in u.items()}, "m": {k: v[i:stop] for k, v in m.items()}})
@@ -784,6 +784,8 @@ def load_model(path):
     sys.dont_write_bytecode = True
     sys.path.append(str(Path(path).resolve().parent))  # for helper files beside the model
     spec.loader.exec_module(module)
+    if hasattr(module, "predict") and (hasattr(module, "start") or hasattr(module, "step")):
+        raise JobError(f"{path}: has predict and also start or step; keep predict for a function without a memory, or start and step for one with a memory")
     if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
         raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
     return module
@@ -2056,7 +2058,9 @@ def command_fit(args):
         kept = {tuple(c) for c in whole["kept"].get(name, [])}
         moves, states = np.full(v.shape, upper - lower, float), np.full(v.shape, "", dtype=object)
         # Beside its neighbours a cell of a curve near 0 is nothing special; the values of a block are independent.
-        size = 0.1 * float(np.mean(np.abs(v))) if job.a2l[name].kind in ("CURVE", "MAP") else 0.0
+        # Cells that kept their start value say nothing about the size of the fitted ones.
+        fitted = [abs(v[i]) for i in np.ndindex(v.shape) if i not in kept]
+        size = 0.1 * float(np.mean(fitted)) if fitted and job.a2l[name].kind in ("CURVE", "MAP") else 0.0
         for index in np.ndindex(v.shape):
             if index in kept:
                 states[index] = "start value"
@@ -2247,7 +2251,7 @@ def report(job, r, dcm):
     lines += [f"- {n}" for n in r["notes"]]
     lines += ["", "## Values", "", "± is how far a value can be off as far as the recordings tell. It is the larger of twice its standard error and how far it moves "
               "in fits that leave out a third of the recordings and begin from other start values. Where the recordings do not pin a value, ± is the whole range of its limits.", "",
-              f"**{UNSURE}** = the engineer must check this value: ± is more than a quarter of it (in a curve or map at least a quarter of a tenth of the table's mean) or more than half of its limits, or too few recordings reach it and it kept its start value.", ""]
+              f"**{UNSURE}** = the engineer must check this value: ± is more than a quarter of it (in a curve or map at least a quarter of a tenth of the mean of its fitted cells) or more than half of its limits, or too few recordings reach it and it kept its start value.", ""]
     mark = lambda flag: f" {UNSURE}" if flag else ""
     singles = [n for n, v in r["values"].items() if np.asarray(v["value"]).size == 1]
     if singles:
