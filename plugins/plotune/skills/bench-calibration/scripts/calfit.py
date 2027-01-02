@@ -18,6 +18,7 @@ import os
 import random
 import re
 import sys
+import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor
 from itertools import takewhile
@@ -1684,11 +1685,11 @@ def other_starts(job, batch, best, begin, log):
             if job.a2l[name].kind in ("CURVE", "MAP") and len(cells) < len(whole):  # with the rest where it was, a single cell may lead nowhere
                 others += other_values(batch, begin[name], whole, least, most)
             ways += [(words, begin, values) for words, values in others]
-        for words, begin, values in ways:
+        ways = [(words, begin, values) for words, begin, values in ways if not np.array_equal(values, begin[name])]
+        spent = []
+        for k, (words, begin, values) in enumerate(ways):
             trial = {**{n: v.copy() for n, v in begin.items()}, name: values}
-            if np.array_equal(trial[name], begin[name]):
-                continue
-            batch.jumpy = frozenset()
+            batch.jumpy, began = frozenset(), time.monotonic()
             try:
                 short = trial
                 for _ in range(3):  # a few steps, then whether another limit curve is in the way
@@ -1704,6 +1705,9 @@ def other_starts(job, batch, best, begin, log):
                     if all(np.array_equal(moved[n], short[n]) for n in moved):
                         break
                     short = moved
+                spent.append(time.monotonic() - began)
+                if log and k & (k + 1) == 0 and k + 1 < len(ways):  # after 1, 2, 4, 8 ... of them
+                    log(f"  {name}: {k + 1} of {len(ways)} start values tried, about {duration((len(ways) - k - 1) * np.mean(spent))} left, longer if one fits better")
                 if not clear(batch.errors(Cal(job.with_values(short)), True), best["errors"]):
                     continue
                 if log:
