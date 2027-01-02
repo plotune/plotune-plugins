@@ -74,3 +74,7 @@ python scripts/handoff.py --packet ./my-task.json --backend sqlite --path ./requ
 ```
 
 `LIVE_MATCH` means the selected revision matches current requirements; `FROZEN_SNAPSHOT_ONLY` means the current revision advanced but the selected exact frozen item is still valid for the task. `CONFLICT` means the packet must be reconciled. Neither status grants approval or launches a worker. For Google Sheets and RMS, use authenticated connected tools to perform the same checks against the live source; the local script does not impersonate remote access.
+
+## Long-running labs
+
+Start with the [lab skill](skills/long-running-lab/SKILL.md) for a short delivery goal or an existing set of parent requirements. The lead can draft missing children and cases through the designated roles, then run authorized work and keep private daily summaries. The [local guide](docs/long-running-lab.md) covers the optional Linux job runner, approval boundaries, recovery and a staged 30-day pilot. Installing the plugin starts no service.

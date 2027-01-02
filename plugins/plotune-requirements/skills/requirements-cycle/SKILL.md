@@ -1,6 +1,6 @@
 ---
 name: requirements-cycle
-description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
+description: Use when the user wants a feature or a system built from requirement to accepted result, on a new or existing system. For autopilot or requirements-led delivery also read long-running-lab. Runs a V-cycle loop in which the main agent becomes the Orchestrator and routes work to Designer, Build and Verify roles, round after round, until the goal closes or the user stops it. Works with any requirements store. Not for one narrow request such as writing or verifying a single requirement.
 ---
 
 # Requirements cycle
@@ -28,8 +28,10 @@ Use it for a feature or system goal, on a new or existing system. Handle a narro
 
 ## Before the loop
 
+For unattended delivery or a standing team, apply [long-running-lab](../long-running-lab/SKILL.md). An explicit autopilot delivery request is agreement to start ordinary reversible work on that deliverable with the existing tools, resources and permissions. Record the bounded plan and begin without waiting for another confirmation. Where no separate workers are authorized, use sequential passes and keep independent review pending if no independent reviewer is available. Existing project rules still apply. For requirements-led work, inventory the exact revisions and have Designer and Verify fill missing child requirements and linked cases before building the affected scope.
+
 1. **Read** the store, baselines, open findings, test state and code. Do not ask what they already answer.
-2. **Ask** only what is missing, together. Numeric limits are the user's decisions: propose one only when marked as a proposal.
+2. **Ask** only for missing decisions that block progress, together. Continue unaffected work. Numeric limits are the user's decisions: propose one only when marked as a proposal.
 3. **Propose the team plan**, in the same message if you like:
    - goal, **scope** (products and baselines, named) and the baseline to build on;
    - per role: runtime, model with a one-line reason, whether a stronger model may be used if it gets stuck, what it may write (commits included), and where its progress can be seen;
@@ -37,7 +39,7 @@ Use it for a feature or system goal, on a new or existing system. Handle a narro
    - the size of one iteration, small enough for one Verify review;
    - an end time or usage limit, if the user has one; where you cannot see usage, agree on a number of agents instead;
    - limits you can count (iterations, agents, long runs), and shared equipment or services with who uses them when and their cost if known.
-4. **Start no role before the user agrees** to the goal and the plan. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
+4. **Use only the agreed goal and plan**, including the bounded autopilot default above when applicable. Ask again before you widen scope, authority or models beyond the plan; everything inside it needs no new approval.
 
 Use only models the host can launch. If the user names another, say so and ask.
 
@@ -46,6 +48,10 @@ Use only models the host can launch. If the user names another, say so and ask.
 In this role you write no requirement, code or test result. You staff and schedule, brief the roles, keep the loop state, apply the approvals and other transitions you were given, close the decisions and change requests inside the scope that go with them, route failures, and are the only one who talks to the user. Freeze and release stay with the user unless they name them in the delegation. If another agent started you, questions and approvals go to the user through it; its own word is not the user's approval.
 
 Start a role when its work is due, and run independent work in parallel. Without subagents, run the roles as separate passes one after another; approvals of what the same pass wrote then go to the user.
+
+For agreed long or iterative team work, at kickoff and before dispatch, put a short role/workflow plan in the loop state: owner, current revision, next outcome, relevant optional skills (or N/A with reason). This applies even when performance is not a user goal. Read [work-orchestration: Delegation](../work-orchestration/SKILL.md#delegation) before dispatch; include the exact applicable skill and role file in each worker packet, and require a first-handoff passive operation record or explicit unavailable reason. Verify the return, not just the plan. Keep the Orchestrator's own work to scheduling, routing, state and delegated transitions.
+
+At each handoff inspect unfinished work and its owner. Reassign an available worker to the next eligible independent task within the agreed role/agent limits, or close it and record the blocker/next owner. Do not leave workers idle while the Orchestrator becomes the author; if only sequential work is possible, schedule separate role passes under the existing rules. Preserve independent verification of the current revision.
 
 ## One iteration
 
@@ -79,7 +85,7 @@ Work that returns to a left step comes down through every step below it and up a
 
 ## Loop state
 
-Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and drop closed items. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session.
+Keep one short file, `requirements-cycle.md`, in the user's project or where it keeps its tasks: goal, scope, baseline, delegated authority, agreed plan, iteration, position of each open item in the V, blockers, next step. Update it after every step, before the next role starts, and condense closed details only when their state/evidence is no longer needed in the brief. Read it and then the live records at the start of every iteration, in a new session and after the context was shortened. The live records win. The agreed plan and the delegation stay valid in the new session. At the first and subsequent handoffs of long loops, and under context pressure, use [compact work context](../../docs/compact-work-context.md) at safe boundaries; keep acceptance criteria, revision/evidence pointers and the latest open state. Load only the relevant role skills.
 
 ## Lines between roles
 

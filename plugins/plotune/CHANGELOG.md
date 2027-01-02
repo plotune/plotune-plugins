@@ -27,3 +27,5 @@
 ## 0.3.3 — bench-calibration: a long fit prints how many start values it has tried for a limit without effect and about how long the rest takes. The fitted values do not change.
 
 ## 0.4.0 — bench-calibration also fits functions without a memory, such as torque maps, sensor curves and limit curves (predict in model.py). In those every sample counts, also the first. New for all models: a table value that stands just at a limit, where more costs next to nothing and less a lot, is marked for the engineer. The search itself does not change.
+
+## 0.5.0 — Four new optional skills for long engineering work, bundled from plotune-requirements 0.14.0: long-running-lab, iterative-cad-workflow, deterministic-result-reuse and workflow-observability, with a local job runner for Linux (scripts/lab.py). requirements-cycle and work-orchestration point to them.
