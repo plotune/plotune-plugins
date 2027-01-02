@@ -62,6 +62,24 @@ class PortableRegression(unittest.TestCase):
                 'skill_paths':['skills/work-orchestration/SKILL.md','skills/traceable-delivery/SKILL.md'],
                 'deliverables':['Patch and real tests'],'return_contract':['Requirement ID/revision','Evidence','Conflicts']}
 
+    def test_current_lab_gaps_are_read_only(self):
+        before = self.db.read_bytes()
+        records, errors = review.recs("sqlite", str(self.db))
+        self.assertFalse(errors)
+        result = review.gaps(records, "OBX", "OBX-01")
+        self.assertEqual(result, review.gaps(records, "OBX", "OBX-01"))
+        self.assertEqual(self.db.read_bytes(), before)
+        by_id = {r["id"]: r for r in result["items"]}
+        self.assertEqual(by_id["OBX-01"]["children"], ["OBX-02", "OBX-03"])
+        self.assertEqual(by_id["OBX-01"]["cases"], ["TEST-NEW"])
+        self.assertEqual(by_id["OBX-01"]["incomplete"], ["TEST-NEW"])
+        self.assertEqual(by_id["OBX-03"]["cases"], [])
+        self.assertIn("criteria", by_id["OBX-03"]["missing"])
+        self.assertIn("case", by_id["OBX-03"]["missing"])
+        self.assertEqual(by_id["OBX-03"]["status"], "Draft")
+        with self.assertRaises(ValueError):
+            review.gaps(records, "OBX", "unrelated")
+
     def test_evidence_history_and_coverage(self):
         r=self.records()
         old=review.coverage(r,baseline='BASE-1')

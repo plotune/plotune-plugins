@@ -1,0 +1,10 @@
+{
+  "family": "demo",
+  "revision": "r1",
+  "stage": "pilot",
+  "previous": null,
+  "jobs": [
+    {"id": "table", "template": "sum", "value": 100, "inputs": [], "deps": []},
+    {"id": "review", "template": "formula", "value": 100, "inputs": [], "deps": ["table"]}
+  ]
+}

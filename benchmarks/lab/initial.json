@@ -1,0 +1,215 @@
+{
+  "python": "3.13.5",
+  "trials": {
+    "schedule": [
+      {
+        "candidate": 0.1911166,
+        "baseline": 0.2253353
+      },
+      {
+        "baseline": 0.229654,
+        "candidate": 0.2192566
+      },
+      {
+        "candidate": 0.1475879,
+        "baseline": 0.254877
+      },
+      {
+        "baseline": 0.2447134,
+        "candidate": 0.1694719
+      },
+      {
+        "candidate": 0.1459412,
+        "baseline": 0.2270258
+      },
+      {
+        "baseline": 0.2381202,
+        "candidate": 0.1903738
+      },
+      {
+        "candidate": 0.2663594,
+        "baseline": 0.2953948
+      },
+      {
+        "baseline": 0.2503265,
+        "candidate": 0.1506467
+      },
+      {
+        "candidate": 0.1160249,
+        "baseline": 0.2070122
+      },
+      {
+        "baseline": 0.1897229,
+        "candidate": 0.1337993
+      },
+      {
+        "candidate": 0.1047323,
+        "baseline": 0.2227735
+      },
+      {
+        "baseline": 0.2234505,
+        "candidate": 0.1222777
+      },
+      {
+        "candidate": 0.1854261,
+        "baseline": 0.2104954
+      },
+      {
+        "baseline": 0.2559891,
+        "candidate": 0.1198446
+      },
+      {
+        "candidate": 0.1468929,
+        "baseline": 0.1964713
+      },
+      {
+        "baseline": 0.2446926,
+        "candidate": 0.1404281
+      }
+    ],
+    "recovery": [
+      {
+        "candidate": 0.1240576,
+        "baseline": 0.2032464
+      },
+      {
+        "baseline": 0.2253682,
+        "candidate": 0.172319
+      },
+      {
+        "candidate": 0.1130422,
+        "baseline": 0.2709886
+      },
+      {
+        "baseline": 0.2369451,
+        "candidate": 0.1236746
+      },
+      {
+        "candidate": 0.111587,
+        "baseline": 0.340154
+      },
+      {
+        "baseline": 0.3095911,
+        "candidate": 0.1337791
+      },
+      {
+        "candidate": 0.1202827,
+        "baseline": 0.2260435
+      },
+      {
+        "baseline": 0.2667964,
+        "candidate": 0.1811407
+      },
+      {
+        "candidate": 0.0933579,
+        "baseline": 0.2844809
+      },
+      {
+        "baseline": 0.214655,
+        "candidate": 0.1108161
+      },
+      {
+        "candidate": 0.1302006,
+        "baseline": 0.3499093
+      },
+      {
+        "baseline": 0.4024176,
+        "candidate": 0.2561264
+      },
+      {
+        "candidate": 0.1478161,
+        "baseline": 0.3637119
+      },
+      {
+        "baseline": 0.3544257,
+        "candidate": 0.1681403
+      },
+      {
+        "candidate": 0.1971922,
+        "baseline": 0.3683335
+      },
+      {
+        "baseline": 0.4705159,
+        "candidate": 0.2605093
+      }
+    ],
+    "observation": [
+      {
+        "candidate": 0.0552539,
+        "baseline": 0.0463596
+      },
+      {
+        "baseline": 0.0485632,
+        "candidate": 0.0545428
+      },
+      {
+        "candidate": 0.0498384,
+        "baseline": 0.0462433
+      },
+      {
+        "baseline": 0.0467324,
+        "candidate": 0.0499238
+      },
+      {
+        "candidate": 0.0490704,
+        "baseline": 0.0406127
+      },
+      {
+        "baseline": 0.0496043,
+        "candidate": 0.0645381
+      },
+      {
+        "candidate": 0.0516374,
+        "baseline": 0.0480289
+      },
+      {
+        "baseline": 0.039019,
+        "candidate": 0.0422005
+      },
+      {
+        "candidate": 0.0456442,
+        "baseline": 0.0410186
+      },
+      {
+        "baseline": 0.0497183,
+        "candidate": 0.0527217
+      },
+      {
+        "candidate": 0.0494858,
+        "baseline": 0.0508251
+      },
+      {
+        "baseline": 0.0526001,
+        "candidate": 0.0628264
+      },
+      {
+        "candidate": 0.0521084,
+        "baseline": 0.0484105
+      },
+      {
+        "baseline": 0.0445859,
+        "candidate": 0.0824328
+      },
+      {
+        "candidate": 0.0644404,
+        "baseline": 0.0561284
+      },
+      {
+        "baseline": 0.0466516,
+        "candidate": 0.0531082
+      }
+    ]
+  },
+  "simulated": {
+    "rows": 30000,
+    "days": 30,
+    "seconds": 2.852486864000184,
+    "daily_median_s": 0.01130978650007819,
+    "cumulative_s": 0.45646422300023914,
+    "sqlite_bytes": 11857920
+  },
+  "peak_mib": [
+    61.69140625,
+    17.6328125
+  ]
+}

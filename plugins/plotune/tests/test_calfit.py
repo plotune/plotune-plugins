@@ -22,7 +22,6 @@ except ImportError as exc:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/bench-calibration/scripts"))
 import calfit  # noqa: E402
 
-calfit.WITHOUT_MEMORY = True  # most tests use a formula for one sample: the fit is the same, and quick
 
 A2L = '''ASAP2_VERSION 1 71
 /begin PROJECT P "a // not a comment, READ_ONLY"
@@ -184,11 +183,77 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(values["C_C"]["value"][0], 3000, delta=60)
         self.assertEqual(values["C_C"]["flag"], [""])
 
-    def test_a_function_without_memory_is_refused(self):
-        with unittest.mock.patch.object(calfit, "WITHOUT_MEMORY", False):
-            code, out = self.run_tool("fit", self.map_job())
+    def test_a_model_without_its_functions_is_refused(self):
+        job = self.map_job()
+        (self.dir / "model.py").write_text("def start(u, measured, cal):\n    return {}\n", encoding="utf-8")
+        code, out = self.run_tool("fit", job)
+        self.assertEqual(code, 2, out)
+        self.assertIn("needs predict(u, cal), or start", out)
+
+    def test_every_sample_counts_without_a_memory(self):
+        """Also the first one, and the ones before another output was measured."""
+        for k in range(5):
+            x, t = self.random.uniform(0, 30, 400), np.arange(400.0)
+            z = 3 * x + self.random.normal(0, 0.1, 400)
+            z[[0, 50]] += 500 * (k == 4)
+            self.csv(f"r{k}.csv", time=t, x=x, z=z, w=np.where(t < 200, np.nan, 2 * x))
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"], "w": 2 * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"z": {"channel": "z", "tolerance": 1, "max_error": 10}, "w": {"channel": "w", "tolerance": 1}}, fit=[{"name": "C_C", "start": 2}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        code, out = self.run_tool("check", job)
+        self.assertEqual(code, 1, out)
+        measured = calfit.load_recording(self.dir / "r4.csv", json.loads(job.read_text()) | {"signals": {"x": {"channel": "x"}}}, False)[0][0]["m"]
+        self.assertEqual([int(np.isfinite(measured[o]).sum()) for o in ("z", "w")], [400, 200])
+
+    def test_a_short_stretch_counts_without_a_memory(self):
+        for k in range(5):
+            t = np.concatenate([np.arange(300.0), np.arange(310.0, 319.0), np.arange(329.0, 700.0)])
+            x = self.random.uniform(0, 30, len(t))
+            self.csv(f"r{k}.csv", time=t, x=x, z=3 * x + 500 * ((k == 4) & (t > 305) & (t < 325)))
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"z": {"channel": "z", "tolerance": 1, "max_error": 10}}, fit=[{"name": "C_C", "start": 2}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        self.assertEqual(self.run_tool("check", job)[0], 1)
+
+    def test_a_slow_drift_does_not_hide_in_the_pauses(self):
+        for pause in (0, 20):
+            for k in range(5):
+                n = np.arange(800)
+                x = self.random.uniform(10, 30, 800)
+                drift = np.repeat([80, 80, -80, -80], 200)
+                self.csv(f"r{k}.csv", time=n + (n // 20 * 10.0 if pause else 0), x=x, z=3 * x + drift + self.random.normal(0, 0.1, 800))
+            job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                           compare={"z": {"channel": "z", "tolerance": 100}}, fit=[{"name": "C_C", "start": 2}])
+            self.assertEqual(self.run_tool("fit", job)[0], 0)
+            self.assertEqual(self.result()["values"]["C_C"]["flag"], ["check"], pause)
+
+    def test_a_model_with_and_without_a_memory_is_refused(self):
+        job = self.map_job()
+        with (self.dir / "model.py").open("a", encoding="utf-8") as f:
+            f.write("\ndef start(u, measured, cal):\n    return {}\n")
+        code, out = self.run_tool("fit", job)
+        self.assertEqual(code, 2, out)
+        self.assertIn("has predict and also start or step", out)
+
+    def test_cells_that_kept_a_high_start_value_do_not_hide_an_unsure_small_one(self):
+        for k in range(5):
+            x = self.random.uniform(0, 13, 60)
+            self.csv(f"r{k}.csv", time=np.arange(60.0), x=x, z=np.interp(x, X, [2, 2, 2, 2]) + self.random.normal(0, 8, 60))
+        job = self.job('def predict(u, cal):\n    return {"z": cal.curve("C_CURVE", u["x"])}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"z": {"channel": "z", "tolerance": 20}}, fit=[{"name": "C_CURVE", "x": X, "start": [5, 5, 190, 190]}])
+        code, out = self.run_tool("fit", job)
+        self.assertEqual(code, 0, out)
+        v = self.result()["values"]["C_CURVE"]
+        self.assertEqual(v["flag"], ["check", "check", "start value", "start value"])
+
+    def test_one_averaged_row_per_operating_point_is_too_little(self):
+        x, y = (a.ravel() for a in np.meshgrid(X, Y))
+        for k in range(5):
+            self.csv(f"r{k}.csv", time=np.arange(12.0), x=x, y=y, z=truth(x, y) + k)
+        code, out = self.run_tool("fit", self.job(MAP_MODEL, step_s=1.0, signals={"x": "x", "y": "y"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}},
+                                                  fit=[{"name": "C_MAP", "x": X, "y": Y, "start": 0}]))
         self.assertEqual(code, 2)
-        self.assertIn("not supported in this release", out)
+        self.assertIn("20 samples or more", out)
 
     def charge_job(self, last_input=601):
         """A state of charge that is measured only before and after a run; the real one has a load that the model lacks."""
@@ -658,7 +723,7 @@ class CalfitTest(unittest.TestCase):
 
     def test_a_part_without_a_sample_of_a_slow_output(self):
         for k in range(5):
-            rows = [f"{n / 10},{n % 7},{2 * (n % 7) if n % 50 == 0 else ''},{3 * (n % 7) if n % 50 == 20 else ''}" for n in range(1000 + k) if not (k == 4 and 40 < n < 140)]
+            rows = [f"{n / 10},{n % 7},{2 * (n % 7) if n % 50 == 0 else ''},{3 * (n % 7) if n % 50 == 20 else ''}" for n in range(1000 + k) if not (k == 4 and 19 < n < 140)]
             (self.dir / f"r{k}.csv").write_text("time,x,a,b\n" + "\n".join(rows) + "\n", encoding="utf-8")
         job = self.job('def predict(u, cal):\n    return {"a": cal["C_C"] * u["x"], "b": 1.5 * cal["C_C"] * u["x"]}\n', step_s=0.1, signals={"x": "x"}, check="r4.csv",
                        compare={o: {"channel": o, "tolerance": 1} for o in "ab"}, fit=[{"name": "C_C", "start": 3}])
@@ -1552,6 +1617,14 @@ class CalfitTest(unittest.TestCase):
                                [{"name": "C_CURVE", "x": [0, 50, 100], "start": start}, {"name": "C_LIMIT", "start": start}, {"name": "C_C", "start": 2}], {"z": {"channel": "z", "tolerance": 60}}, curve="0 400")
             np.testing.assert_allclose([*v["C_CURVE"]["value"][:2], v["C_LIMIT"]["value"][0]], [50, 200, 220], atol=1)
             self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
+
+    def test_a_cell_that_does_the_work_of_the_limit_is_marked(self):
+        """It stands just below the limit: lower costs a lot, higher little, but more than the noise. It may belong far above."""
+        def make(k):
+            x = self.random.uniform(0, 30, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=np.minimum(np.interp(x, X, [20, 60, 101, 99]), 100) + self.random.normal(0, 0.1, 400))
+        v = self.limit_job('{"z": np.minimum(cal.curve("C_CURVE", u["x"]), 100)}', make, [{"name": "C_CURVE", "x": X, "start": [22, 55, 98, 97]}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertEqual(v["C_CURVE"]["flag"][3], "check")
 
     def test_a_map_cell_behind_a_clamp_is_marked_although_the_error_lasts(self):
         def make(k):

@@ -52,7 +52,14 @@ The script runs many candidates and all recordings at once, so every value is a 
 | `cal.map("NAME", x, y)` | a MAP at x and y, bilinear, held at the edges |
 | `cal.block("NAME", 3)` | value 3 of a VAL_BLK, counted from 0 |
 
-The model has two functions, `start` and `step`. `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step. The first sample of each output is where the model starts, so it is in no score: an output needs at least one more in every recording that is to say something about it.
+**Without a memory** (a torque map, a sensor curve) the model has one function, `predict`. Every sample is scored:
+
+```python
+def predict(u, cal):
+    return {"torque": cal.map("TQ_Map", u["speed"], u["current"]) - cal.curve("TQ_Friction", u["speed"])}
+```
+
+**With a memory** (temperatures, state of charge, filters) it has two, `start` and `step`. `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step. The first sample of each output is where the model starts, so it is in no score: an output needs at least one more in every recording that is to say something about it.
 
 ```python
 def start(u, measured, cal):
@@ -67,9 +74,9 @@ def step(u, x, cal, dt):
             {"winding": x["winding"]})
 ```
 
-`step` never sees the measured outputs, so the model cannot copy them.
+The model never sees the measured outputs after `start`, so it cannot copy them.
 
-**Fix one value of every group that only acts as a ratio or a sum.** In this example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
+**Fix one value of every group that only acts as a ratio or a sum.** In the torque example, any curve over speed can move from `TQ_Friction` into `TQ_Map`, so fit only one of the two. In the thermal example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
 
 ## Results, in the `out` folder
 
@@ -95,4 +102,4 @@ def step(u, x, cal, dt):
 | Several values that shape one curve (a tyre formula, `B`, `C` and `E`) | Another combination can fit just as well, not always with the mark: the output is right, the values are no physical constants. Compare fits from other start values, or fix the known ones. The same holds for break points, such as a dead band, that start far from the right place |
 | The error stays large in a model with a knee, a break point or an optimum, with values at a limit or marked `!` | The fit can stop at a wrong place. Try other start values for the break point or the optimum |
 | "no finite result with the start values" | The model divides by zero there (a speed of 0, for example: guard it with `np.maximum`), or the start values make it unstable: check units and `step_s` |
-| Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes. Take limits that the recordings never reach out of `fit`: the search tries many start values for them, with `--quick` too. It does the same for the cells of a large map that lie behind a limit, where only less data helps. A 12x8 map with limit curves and 10 recordings of 2500 steps took between 1.5 and 6 minutes on one core with `--quick`. For each such limit or table the fit prints how many start values it has tried and about how long the rest takes. Other limits and, without `--quick`, the cross-validation fits come on top, and those print nothing: run a long fit in the background and leave it to finish |
+| Slow | A larger `step_s` for trials, `--quick`, fewer recordings while you look for mistakes. Take limits that the recordings never reach out of `fit`: the search tries many start values for them, with `--quick` too. It does the same for the cells of a large map that lie behind a limit, where only less data helps. A 12x8 map with limit curves and 10 recordings of 2500 steps took between 1.5 and 6 minutes on one core with `--quick`; without a memory, a whole fit with cross-validation took about 1 to 4 minutes on four cores. For each such limit or table the fit prints how many start values it has tried and about how long the rest takes. Other limits and, without `--quick`, the cross-validation fits come on top, and those print nothing: run a long fit in the background and leave it to finish |

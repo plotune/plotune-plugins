@@ -28,7 +28,8 @@ The plugin's skills call the Plotune server's tools. With **Full access** (and t
 | `plotune-orientation` | Start here: connecting, Read only versus Full access, `plotune_projects_list` first, the `project_id` rules, and what to do when a product is unavailable or the sign-in expires. |
 | `stream-orientation` | Safe, bounded querying of Stream event history through the gateway, analysis jobs, and which tools need your confirmation. |
 | `pltx-recordings` | When an agent should record or analyse measurement data as PLTX, and how: safe recording, finding an event, comparing two runs, converting CAN and MF4 logs. Works without the MCP server; uses the open-source `pltxfile` package. |
-| `bench-calibration` | Fits the calibration values (maps, curves, single values) of an ECU function with a memory, such as a thermal or battery model, to bench recordings, checks them on recordings the fit never used, and writes a DCM file for the Calibration panel with a report that marks every value the engineer must check. Runs `scripts/calfit.py` in the skill's folder on the user's machine (Python and `numpy`), without the MCP server. Not in the Claude directory edition, which cannot ship scripts. |
+| `bench-calibration` | Fits the calibration values (maps, curves, single values) of an ECU, inverter or battery function, such as a torque map, a sensor curve or a thermal model, to bench recordings, checks them on recordings the fit never used, and writes a DCM file for the Calibration panel with a report that marks every value the engineer must check. Runs `scripts/calfit.py` in the skill's folder on the user's machine (Python and `numpy`), without the MCP server. Not in the Claude directory edition, which cannot ship scripts. |
+| Iterative engineering | `long-running-lab`, `iterative-cad-workflow`, `deterministic-result-reuse`, `workflow-observability` for unattended work and restart, revision checks and private observations. |
 | 11 requirements skills | `automotive-profiles`, `change-impact`, `existing-requirements-review`, `idea-to-requirements`, `requirement-decomposition`, `requirements-cycle`, `requirements-governance`, `traceable-delivery`, `verification-coverage`, `work-orchestration`, `workspace-management`. |
 
 ## What is bundled, and from where
@@ -52,3 +53,7 @@ python tools/package_openai.py plotune      # writes dist/plotune-<version>-open
 ```
 
 The script puts `plugin.json` (with `version` from the Claude manifest) and a portable `mcp.json` (`$schema`, `"type": "streamable-http"`, generated from `.mcp.json`) at the ZIP root next to `skills/`, `assets/` and the files the skills use. It leaves out `hooks/` (OpenAI cannot accept lifecycle hooks), evals, other tools' manifests and anything that looks like a secret, then validates the result. Reviewer credentials go in OpenAI's dashboard, never in the ZIP; keep the review account from the first submission working, because OpenAI can use it for later reviews. Test cases and starter prompts: [`docs/plotune-review-test-cases.md`](../../docs/plotune-review-test-cases.md).
+
+## Long-running labs
+
+Start with the [lab skill](skills/long-running-lab/SKILL.md) for a short delivery goal or an existing set of parent requirements. The lead can draft missing children and cases through the designated roles, then run authorized work and keep private daily summaries. The [local guide](docs/long-running-lab.md) covers the optional Linux job runner, approval boundaries, recovery and a staged 30-day pilot. Installing the plugin starts no service.
