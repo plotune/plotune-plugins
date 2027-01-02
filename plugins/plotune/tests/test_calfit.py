@@ -184,9 +184,26 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(values["C_C"]["flag"], [""])
 
     def test_a_model_without_its_functions_is_refused(self):
-        code, out = self.run_tool("fit", self.job("def start(u, measured, cal):\n    return {}\n", step_s=1.0, signals={"x": "x"}, check="r4.csv",
-                                                  compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_C", "start": 2}]))
+        job = self.map_job()
+        (self.dir / "model.py").write_text("def start(u, measured, cal):\n    return {}\n", encoding="utf-8")
+        code, out = self.run_tool("fit", job)
         self.assertEqual(code, 2, out)
+        self.assertIn("needs predict(u, cal), or start", out)
+
+    def test_every_sample_counts_without_a_memory(self):
+        """Also the first one, and the ones before another output was measured."""
+        for k in range(5):
+            x, t = self.random.uniform(0, 30, 400), np.arange(400.0)
+            z = 3 * x + self.random.normal(0, 0.1, 400)
+            z[[0, 50]] += 500 * (k == 4)
+            self.csv(f"r{k}.csv", time=t, x=x, z=z, w=np.where(t < 200, np.nan, 2 * x))
+        job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"], "w": 2 * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                       compare={"z": {"channel": "z", "tolerance": 1, "max_error": 10}, "w": {"channel": "w", "tolerance": 1}}, fit=[{"name": "C_C", "start": 2}])
+        self.assertEqual(self.run_tool("fit", job)[0], 0)
+        code, out = self.run_tool("check", job)
+        self.assertEqual(code, 1, out)
+        measured = calfit.load_recording(self.dir / "r4.csv", json.loads(job.read_text()) | {"signals": {"x": {"channel": "x"}}}, False)[0][0]["m"]
+        self.assertEqual([int(np.isfinite(measured[o]).sum()) for o in ("z", "w")], [400, 200])
 
     def test_one_averaged_row_per_operating_point_is_too_little(self):
         x, y = (a.ravel() for a in np.meshgrid(X, Y))
@@ -665,7 +682,7 @@ class CalfitTest(unittest.TestCase):
 
     def test_a_part_without_a_sample_of_a_slow_output(self):
         for k in range(5):
-            rows = [f"{n / 10},{n % 7},{2 * (n % 7) if n % 50 == 0 else ''},{3 * (n % 7) if n % 50 == 20 else ''}" for n in range(1000 + k) if not (k == 4 and 40 < n < 140)]
+            rows = [f"{n / 10},{n % 7},{2 * (n % 7) if n % 50 == 0 else ''},{3 * (n % 7) if n % 50 == 20 else ''}" for n in range(1000 + k) if not (k == 4 and 19 < n < 140)]
             (self.dir / f"r{k}.csv").write_text("time,x,a,b\n" + "\n".join(rows) + "\n", encoding="utf-8")
         job = self.job('def predict(u, cal):\n    return {"a": cal["C_C"] * u["x"], "b": 1.5 * cal["C_C"] * u["x"]}\n', step_s=0.1, signals={"x": "x"}, check="r4.csv",
                        compare={o: {"channel": o, "tolerance": 1} for o in "ab"}, fit=[{"name": "C_C", "start": 3}])
@@ -1559,6 +1576,14 @@ class CalfitTest(unittest.TestCase):
                                [{"name": "C_CURVE", "x": [0, 50, 100], "start": start}, {"name": "C_LIMIT", "start": start}, {"name": "C_C", "start": 2}], {"z": {"channel": "z", "tolerance": 60}}, curve="0 400")
             np.testing.assert_allclose([*v["C_CURVE"]["value"][:2], v["C_LIMIT"]["value"][0]], [50, 200, 220], atol=1)
             self.assertAlmostEqual(v["C_C"]["value"][0], 1, delta=0.01)
+
+    def test_a_cell_that_does_the_work_of_the_limit_is_marked(self):
+        """It stands just below the limit: lower costs a lot, higher little, but more than the noise. It may belong far above."""
+        def make(k):
+            x = self.random.uniform(0, 30, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=np.minimum(np.interp(x, X, [20, 60, 101, 99]), 100) + self.random.normal(0, 0.1, 400))
+        v = self.limit_job('{"z": np.minimum(cal.curve("C_CURVE", u["x"]), 100)}', make, [{"name": "C_CURVE", "x": X, "start": [22, 55, 98, 97]}], {"z": {"channel": "z", "tolerance": 1}})
+        self.assertEqual(v["C_CURVE"]["flag"][3], "check")
 
     def test_a_map_cell_behind_a_clamp_is_marked_although_the_error_lasts(self):
         def make(k):
