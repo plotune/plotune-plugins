@@ -35,7 +35,6 @@ SURE = 0.25              # a value known less well than to this share of itself 
 UNSURE = "!"             # how the report marks it
 MAX_ITERATIONS = 400
 FOLDS = 3
-WITHOUT_MEMORY = False   # models with `predict`: the code can run them, but this release does not offer them; the tests do
 
 
 class JobError(Exception):
@@ -784,7 +783,7 @@ def load_model(path):
     sys.path.append(str(Path(path).resolve().parent))  # for helper files beside the model
     spec.loader.exec_module(module)
     if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
-        raise JobError(f"{path}: needs start(u, measured, cal) and step(u, state, cal, dt)")
+        raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
     return module
 
 
@@ -2008,8 +2007,6 @@ def command_fit(args):
     tasks = [(set(), 0)] + [(g, k + 1) for k, g in enumerate(groups)]
     with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(job,)) as pool:
         _load_worker(job)
-        if hasattr(_worker["model"], "predict") and not WITHOUT_MEMORY:
-            raise JobError(f"{job.model_path}: a function without memory, such as a torque map, is not supported in this release; the model needs start(u, measured, cal) and step(u, state, cal, dt)")
         for note in _worker["notes"]:
             print(f"note: {note}", flush=True)
         whole, *parts = list(pool.map(_fit_part, tasks))

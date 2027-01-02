@@ -22,7 +22,6 @@ except ImportError as exc:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/bench-calibration/scripts"))
 import calfit  # noqa: E402
 
-calfit.WITHOUT_MEMORY = True  # most tests use a formula for one sample: the fit is the same, and quick
 
 A2L = '''ASAP2_VERSION 1 71
 /begin PROJECT P "a // not a comment, READ_ONLY"
@@ -184,11 +183,19 @@ class CalfitTest(unittest.TestCase):
         self.assertAlmostEqual(values["C_C"]["value"][0], 3000, delta=60)
         self.assertEqual(values["C_C"]["flag"], [""])
 
-    def test_a_function_without_memory_is_refused(self):
-        with unittest.mock.patch.object(calfit, "WITHOUT_MEMORY", False):
-            code, out = self.run_tool("fit", self.map_job())
+    def test_a_model_without_its_functions_is_refused(self):
+        code, out = self.run_tool("fit", self.job("def start(u, measured, cal):\n    return {}\n", step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                                                  compare={"z": {"channel": "z", "tolerance": 1}}, fit=[{"name": "C_C", "start": 2}]))
+        self.assertEqual(code, 2, out)
+
+    def test_one_averaged_row_per_operating_point_is_too_little(self):
+        x, y = (a.ravel() for a in np.meshgrid(X, Y))
+        for k in range(5):
+            self.csv(f"r{k}.csv", time=np.arange(12.0), x=x, y=y, z=truth(x, y) + k)
+        code, out = self.run_tool("fit", self.job(MAP_MODEL, step_s=1.0, signals={"x": "x", "y": "y"}, check="r4.csv", compare={"z": {"channel": "z", "tolerance": 1}},
+                                                  fit=[{"name": "C_MAP", "x": X, "y": Y, "start": 0}]))
         self.assertEqual(code, 2)
-        self.assertIn("not supported in this release", out)
+        self.assertIn("20 samples or more", out)
 
     def charge_job(self, last_input=601):
         """A state of charge that is measured only before and after a run; the real one has a load that the model lacks."""

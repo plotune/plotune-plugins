@@ -1,13 +1,13 @@
 ---
 name: bench-calibration
-description: Use when someone wants calibration values worked out from bench, dyno or vehicle recordings - fitting maps, curves and single values of an ECU, inverter or battery function to measured data, given the A2L file - and wants a DCM file for the Plotune Calibration panel. Also for checking how well today's values match new recordings. Covers functions with a memory whose formula is known: thermal models, battery voltage and state of charge, filters. Not for functions without a memory, such as a torque map or a sensor curve, and not for writing values to a running controller.
+description: Use when someone wants calibration values worked out from bench, dyno or vehicle recordings - fitting maps, curves and single values of an ECU, inverter or battery function to measured data, given the A2L file - and wants a DCM file for the Plotune Calibration panel. Also for checking how well today's values match new recordings. Covers functions whose formula is known, without a memory (torque maps, sensor curves, limit curves) and with one (thermal models, battery voltage and state of charge, filters). Not for writing values to a running controller.
 ---
 
 # Calibration from bench recordings
 
 You write down the ECU function as a short Python model. `scripts/calfit.py` in this skill's folder fits its calibration values to the recordings, inside the A2L limits, and checks them on recordings the fit never used. The result is a DCM file and a report that also says where the data is not enough.
 
-It fits **functions with a memory**: the next state depends on the last one, as in a temperature model or a battery model. For a function without one, such as a torque map or a sensor curve, say that this version does not support it. Do not work around it with a state that does nothing.
+It fits functions **without a memory**, where the output depends only on the inputs of the same moment (a torque map, a sensor curve), and functions **with one**, where the next state depends on the last one (a temperature or battery model).
 
 It runs on the user's machine and needs Python 3.9+ and `numpy`. PLTX recordings also need `pltxfile`, MF4 recordings `asammdf`. No Plotune account is needed.
 
@@ -15,7 +15,7 @@ It runs on the user's machine and needs Python 3.9+ and `numpy`. PLTX recordings
 
 1. **The A2L file**, and the names of the characteristics to fit.
 2. **Today's values as a DCM file.** In Plotune's Calibration panel: More, **Export DCM…**. It gives the axis points and the values to beat. Without one, the job file can hold start values.
-3. **Recordings**: CSV, PLTX or MF4, at least three and better ten or more, from different days. Every operating point has to be in at least two of them, or its table cells keep their start values. Each one needs every input of the function and the measured quantity.
+3. **Recordings**: CSV, PLTX or MF4, at least three and better ten or more, from different days. Every operating point has to be in at least two of them, or its table cells keep their start values. Each one needs every input of the function and the measured quantity. A list with one averaged row per operating point is not enough, because a table cell needs 20 samples: ask for the recordings it was made from.
 4. **The formula of the ECU function**: its documentation, a Simulink printout or the C code. If nobody has it, say that you are proposing a structure, and that the values only fit an ECU that computes the same thing.
 5. **How large an error is acceptable**, per output, and which error must never be exceeded.
 
@@ -24,7 +24,7 @@ Do not guess 4 or 5 silently. State what you assumed.
 ## Steps
 
 1. **Look at the recordings first.** Channels, units, sampling, gaps, plausible ranges. Look for test aborts, sensor faults and a clock that starts again. Leave such parts out and tell the user which.
-2. **Write `model.py` and `job.json`** ([reference.md](reference.md) has the format and an example). Follow the ECU's formula and its step time, not a nicer one.
+2. **Write `model.py` and `job.json`** ([reference.md](reference.md) has the format and two examples). Follow the ECU's formula and its step time, not a nicer one.
 3. **Work on the model with cross-validation only.**
 
    ```sh
@@ -56,7 +56,7 @@ What to do about a marked value:
 - When two values trade off against each other, fix one of them at a known value.
 - When it stands at its limit, the limit is wrong or the formula lacks an effect. For a threshold, try several start values and compare the cross-validated errors.
 
-A value without the mark can still be wrong when the formula is wrong. And ± is somewhat small when only two or three recordings reach a value, or when the measured start state is noisy: in tests with a known answer, some unmarked values were 1 to 3% off with a ± below that.
+A value without the mark can still be wrong when the formula is wrong, or when two limits act on the same table: in tests with a known answer the table then took over a part of a limit in rare cases. Compare fits from other start values there. And ± is somewhat small when only two or three recordings reach a value, or when the measured start state is noisy: in tests with a known answer, some unmarked values were 1 to 3% off with a ± below that.
 
 - `calibration-rejected.dcm` means the values failed: no better than the start values, outside the tolerance more than half the time, an error above `max_error`, or moments where the model gives no number. Say so first. Never rename it.
 - "Accepted" only means better than the start values, inside the tolerance at least half the time and inside every `max_error`. Pass on the rest of that line too: the share inside the tolerance and any output that got worse.

@@ -52,7 +52,14 @@ The script runs many candidates and all recordings at once, so every value is a 
 | `cal.map("NAME", x, y)` | a MAP at x and y, bilinear, held at the edges |
 | `cal.block("NAME", 3)` | value 3 of a VAL_BLK, counted from 0 |
 
-The model has two functions, `start` and `step`. `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step. The first sample of each output is where the model starts, so it is in no score: an output needs at least one more in every recording that is to say something about it.
+**Without a memory** (a torque map, a sensor curve) the model has one function, `predict`. Every sample is scored:
+
+```python
+def predict(u, cal):
+    return {"torque": cal.map("TQ_Map", u["speed"], u["current"]) - cal.curve("TQ_Friction", u["speed"])}
+```
+
+**With a memory** (temperatures, state of charge, filters) it has two, `start` and `step`. `start` gets the first sample of the inputs and of the measured outputs. `step` returns the next state, and the outputs for the current sample, so from the state before this step. The first sample of each output is where the model starts, so it is in no score: an output needs at least one more in every recording that is to say something about it.
 
 ```python
 def start(u, measured, cal):
@@ -67,9 +74,9 @@ def step(u, x, cal, dt):
             {"winding": x["winding"]})
 ```
 
-`step` never sees the measured outputs, so the model cannot copy them.
+The model never sees the measured outputs after `start`, so it cannot copy them.
 
-**Fix one value of every group that only acts as a ratio or a sum.** In this example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
+**Fix one value of every group that only acts as a ratio or a sum.** In the torque example, any curve over speed can move from `TQ_Friction` into `TQ_Map`, so fit only one of the two. In the thermal example, doubling all losses, conductances and heat capacities changes nothing. Leave `MT_CWdg` out of `fit` and the others become clear.
 
 ## Results, in the `out` folder
 
