@@ -5,6 +5,7 @@ Run: python -m unittest discover -s plugins/plotune/tests
 import contextlib
 import io
 import json
+import re
 import sys
 import tempfile
 import time
@@ -573,6 +574,20 @@ class CalfitTest(unittest.TestCase):
             v = self.limit_job('{"z": np.minimum(cal["C_C"] * u["x"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 3}, {"name": "C_LIMIT", "start": 195}],
                                {"z": {"channel": "z", "tolerance": 5}})
             self.assertEqual((v["C_LIMIT"]["value"], v["C_LIMIT"]["flag"]), ([195], ["check"]))
+
+    def test_a_search_over_many_start_values_says_how_long_it_takes(self):
+        def make(k):
+            x = self.random.uniform(0, 60, 400)
+            return dict(time=np.arange(400.0), x=x, n=x, z=3 * x + self.random.normal(0, 2, 400))
+        with unittest.mock.patch.object(calfit, "print", create=True) as said:  # the fit itself runs in another process
+            self.limit_job('{"z": np.minimum(cal["C_C"] * u["x"], cal["C_LIMIT"])}', make, [{"name": "C_C", "start": 3}, {"name": "C_LIMIT", "start": 195}],
+                           {"z": {"channel": "z", "tolerance": 5}})
+            job = calfit.Job(self.dir / "job.json")
+            calfit._load_worker(job)
+            calfit._fit_part((set(), 0))
+        lines = [str(c.args[0]) for c in said.call_args_list]
+        told = [m for m in (re.fullmatch(r"  C_LIMIT: (\d+) of (\d+) start values tried, about \d+ s left, longer if one fits better", s) for s in lines) if m]
+        self.assertEqual([int(m[1]) for m in told], [n for n in (1, 2, 4, 8, 16, 32) if n < int(told[0][2])], lines)
 
     def test_a_limit_curve_that_starts_too_high_is_found(self):
         def make(k):
