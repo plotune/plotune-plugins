@@ -1,7 +1,7 @@
 {
   "name": "plotune",
   "displayName": "Plotune",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Write requirements, run hardware tests and analyze the results from your chat. For engineers who build and test electronics and hardware.",
   "author": {
     "name": "Plotune",
