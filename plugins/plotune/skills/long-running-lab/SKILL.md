@@ -1,6 +1,6 @@
 ---
 name: long-running-lab
-description: Use for autopilot engineering delivery, unattended iterative labs, multi-day work, restarting a team, or running repeated engineering jobs against requirements. Supports a short deliverable goal or an existing requirements set. For a single build, question or read-only coverage review use the narrower skill.
+description: Use when engineering work is to run unattended or over several days - autopilot delivery of a named deliverable or a requirements set, a standing team of agents, or resuming such a run after a stop. Not for a feature built while the user is there (requirements-cycle), an idea worked out on autopilot (idea-to-requirements), a single build, a question or a read-only coverage review.
 ---
 
 # Long-running engineering lab

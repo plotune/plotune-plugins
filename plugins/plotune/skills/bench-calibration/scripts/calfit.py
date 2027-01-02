@@ -638,10 +638,10 @@ def load_recording(path, job, memory=True):
             parts.append({"name": part, "file": name, "t": grid[i:stop],
                           "u": {k: v[i:stop] for k, v in u.items()}, "m": {k: v[i:stop] for k, v in m.items()}})
     if not parts:
-        if len(grid) < 10:
-            raise JobError(f"{path}: only {len(grid)} steps of {step:g} s long, a fit needs 10; is its time in seconds, and is step_s right?")
+        if len(grid) < (10 if memory else 1):
+            raise JobError(f"{path}: only {len(grid)} steps of {step:g} s long, a fit needs {10 if memory else 1}; is its time in seconds, and is step_s right?")
         gone, rare = max((float(np.mean(np.isnan(v))), signals[k]["channel"]) for signals, values in ((job["signals"], u), (job["compare"], m)) for k, v in values.items())
-        raise JobError(f"{path}: no stretch of 10 steps where all signals are present; {rare} is missing most, in {100 * gone:.0f}% of the time. "
+        raise JobError(f"{path}: no {'stretch of 10 steps' if memory else 'step'} where all signals are present; {rare} is missing most, in {100 * gone:.0f}% of the time. "
                        "If it is logged only once or on change, give it \"hold\": true; a larger max_gap_s bridges pauses between samples")
     kept = sum(int(np.any([np.isfinite(v) for v in p["m"].values()], axis=0).sum()) for p in parts) / len(grid)
     measured = {k: sum(int(np.isfinite(p["m"][k]).sum()) for p in parts) / len(grid) for k in m}
@@ -974,7 +974,12 @@ class Batch:
         """Which quarter of which recording the given samples are in."""
         if self.dynamic:
             return 4 * self.owner[0][:columns] + 4 * at // self.lengths[:columns]
-        within = np.concatenate([4 * np.arange(n) // n for n in self.lengths])
+        # Counted through the whole recording: pauses split it into parts, and a slow drift must not hide in them.
+        owner = self.owner[0]
+        size = np.bincount(owner, minlength=self.owner[1])
+        order, within = np.argsort(owner, kind="stable"), np.empty(len(owner), int)
+        within[order] = np.arange(len(owner)) - (np.cumsum(size) - size)[owner[order]]
+        within = 4 * within // size[owner]
         return (4 * self.owner[0] + within)[at:at + columns]
 
     def normal(self, tables, free, p, lower, upper, blocks=None):

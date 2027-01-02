@@ -1,6 +1,6 @@
 ---
 name: deterministic-result-reuse
-description: Use when repeated expensive deterministic computations, analysis, conversions or software test tasks may have identical effective inputs across workflow iterations. Reuse valid existing results only when identity and completeness can be established, preserving independent verification and measuring wall-clock gain on the existing warm workflow. Not for new physical measurements, uncertain external state or cheap one-off tasks.
+description: Use when the same expensive deterministic computation - a simulation, analysis or conversion that takes minutes or longer - comes up again across iterations and its inputs may not have changed. Says when an existing result may be reused instead of computed again, and what still needs a fresh independent check. Not for new physical measurements, ordinary builds and test runs, uncertain external state or cheap one-off tasks.
 ---
 
 # Deterministic result reuse

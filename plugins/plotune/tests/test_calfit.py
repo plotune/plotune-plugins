@@ -215,6 +215,18 @@ class CalfitTest(unittest.TestCase):
         self.assertEqual(self.run_tool("fit", job)[0], 0)
         self.assertEqual(self.run_tool("check", job)[0], 1)
 
+    def test_a_slow_drift_does_not_hide_in_the_pauses(self):
+        for pause in (0, 20):
+            for k in range(5):
+                n = np.arange(800)
+                x = self.random.uniform(10, 30, 800)
+                drift = np.repeat([80, 80, -80, -80], 200)
+                self.csv(f"r{k}.csv", time=n + (n // 20 * 10.0 if pause else 0), x=x, z=3 * x + drift + self.random.normal(0, 0.1, 800))
+            job = self.job('def predict(u, cal):\n    return {"z": cal["C_C"] * u["x"]}\n', step_s=1.0, signals={"x": "x"}, check="r4.csv",
+                           compare={"z": {"channel": "z", "tolerance": 100}}, fit=[{"name": "C_C", "start": 2}])
+            self.assertEqual(self.run_tool("fit", job)[0], 0)
+            self.assertEqual(self.result()["values"]["C_C"]["flag"], ["check"], pause)
+
     def test_a_model_with_and_without_a_memory_is_refused(self):
         job = self.map_job()
         with (self.dir / "model.py").open("a", encoding="utf-8") as f:
