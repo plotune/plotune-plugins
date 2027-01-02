@@ -1653,12 +1653,14 @@ def bounds(batch, tables, free, p, lower, upper, old):
             p, now = q, error
     # A table cell just at a limit curve does a part of its work: lower costs a lot, higher next to nothing, but more than noise.
     size = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
+    size = np.where(np.isfinite(shows), np.maximum(size, shows), size)
     tries = np.clip(np.concatenate([p[None], p + np.diag(size), p - np.diag(size)]), lower, upper)
     errors = batch.errors(Cal(tables, free, tries), True)
     whole = np.abs(tries[1:] - p).max(1).reshape(2, -1) > 0.999 * size
     rise = (errors[:, 1:] - errors[:, :1]).reshape(len(errors), 2, -1)
     other = np.where(np.isfinite(rise), rise, 0.0)[:, ::-1]
-    return p, flat | (whole & (rise <= np.maximum(slack[:, :, None], ONE_SIDED * other)).all(0)).any(0)
+    table = np.array([tables[n]["kind"] in ("CURVE", "MAP") for n, _ in free], bool)
+    return p, flat | table & (whole & (rise <= np.maximum(slack[:, :, None], ONE_SIDED * other)).all(0)).any(0)
 
 
 def other_starts(job, batch, best, begin, log):
