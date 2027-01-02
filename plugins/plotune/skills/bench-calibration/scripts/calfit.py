@@ -32,10 +32,10 @@ import numpy as np  # noqa: E402
 MIN_CELL_SAMPLES = 20    # a table cell that saw less than this keeps its start value
 MIN_CELL_RECORDINGS = 2  # ... and so does one that only one recording reached
 SURE = 0.25              # a value known less well than to this share of itself is one for the engineer to check
+ONE_SIDED = 1 / 200       # a change that costs this much less than the opposite one: the data only says at least or at most
 UNSURE = "!"             # how the report marks it
 MAX_ITERATIONS = 400
 FOLDS = 3
-WITHOUT_MEMORY = False   # models with `predict`: the code can run them, but this release does not offer them; the tests do
 
 
 class JobError(Exception):
@@ -555,10 +555,11 @@ def inside_any(begin, end, size):
     return np.cumsum(np.bincount(begin, minlength=size + 1) - np.bincount(end, minlength=size + 1))[:size] > 0
 
 
-def load_recording(path, job):
+def load_recording(path, job, memory=True):
     """The parts of a recording without gaps, the share of the time that could be used, and a sentence if that is not all.
 
-    A part is {"name", "file", "t", "u": {signal: v}, "m": {output: v}}."""
+    A part is {"name", "file", "t", "u": {signal: v}, "m": {output: v}}. A model with a `memory` needs every output where a
+    part begins; one without uses every sample."""
     reader = READERS.get(Path(path).suffix.lower())
     if reader is None:
         raise JobError(f"{path}: unknown format; use CSV, PLTX or MF4")
@@ -629,7 +630,7 @@ def load_recording(path, job):
         j = np.clip(np.searchsorted(t, grid), 1, max(len(t) - 1, 1))
         sampled[k] = np.full(len(grid), True) if s.get("hold") else np.minimum(np.abs(grid - t[j - 1]), np.abs(t[np.minimum(j, len(t) - 1)] - grid)) <= step / 2 + clock_noise(grid, step)
         m[k][inside_any(begins, following(sampled[k]), len(grid))] = np.nan  # nor is a line across a hole a start state
-    ready = np.all([np.isfinite(v) for v in m.values()], axis=0)
+    ready = (np.all if memory else np.any)([np.isfinite(v) for v in m.values()], axis=0)
     parts, name = [], Path(path).name
     for i, stop in zip(following(ready), ends):
         if stop - i >= 10:
@@ -649,7 +650,7 @@ def load_recording(path, job):
         p["start"] = {k: v[0] for k, v in p["m"].items()}
         p["covered"] = np.any([np.isfinite(v) for v in p["m"].values()], axis=0)  # an input says nothing where no output was measured
         p["m"] = {k: np.where(sampled[k][at:at + len(v)], v, np.nan) for k, v in p["m"].items()}
-        for v in p["m"].values():
+        for v in p["m"].values() if memory else ():
             v[0] = np.nan  # the model starts from it, so agreeing with it is no merit
     notes = [f"{name}: {remark}"] if remark else []
     if 5 * step < apart < np.inf:
@@ -784,7 +785,7 @@ def load_model(path):
     sys.path.append(str(Path(path).resolve().parent))  # for helper files beside the model
     spec.loader.exec_module(module)
     if not hasattr(module, "predict") and not (hasattr(module, "start") and hasattr(module, "step")):
-        raise JobError(f"{path}: needs start(u, measured, cal) and step(u, state, cal, dt)")
+        raise JobError(f"{path}: needs predict(u, cal), or start(u, measured, cal) and step(u, state, cal, dt)")
     return module
 
 
@@ -1424,11 +1425,11 @@ class Job:
             h.update("".join(sorted(self.hash[f] for f in files)).encode() + b"|")
         return h.hexdigest()
 
-    def load(self, files):
+    def load(self, files, memory):
         """The parts of these recordings, notes about lost time, and the share of the time that could be used."""
         parts, notes, shares = [], [], []
         for f in files:
-            more, share, note = load_recording(f, self.j)
+            more, share, note = load_recording(f, self.j, memory)
             parts += more
             shares.append(share)
             notes += [note] if note else []
@@ -1538,7 +1539,7 @@ _worker = {}
 
 def _load_worker(job):
     _worker.update(job=job, model=load_model(job.model_path))
-    _worker["parts"], _worker["notes"], _ = job.load(job.fit_files)
+    _worker["parts"], _worker["notes"], _ = job.load(job.fit_files, not hasattr(_worker["model"], "predict"))
 
 
 def reach(job, batch, values, kept):
@@ -1650,7 +1651,16 @@ def bounds(batch, tables, free, p, lower, upper, old):
         error = batch.errors(Cal(tables, free, q[None]), True)
         if (error <= np.minimum(now, errors[:, :1] * (1 + 1e-3)) + slack).all():
             p, now = q, error
-    return p, flat
+    # A table cell just at a limit curve does a part of its work: lower costs a lot, higher next to nothing, but more than noise.
+    size = 0.25 * np.maximum(np.abs(p), [0.1 * np.abs(tables[n]["values"]).mean() for n, _ in free])
+    size = np.where(np.isfinite(shows), np.maximum(size, shows), size)
+    tries = np.clip(np.concatenate([p[None], p + np.diag(size), p - np.diag(size)]), lower, upper)
+    errors = batch.errors(Cal(tables, free, tries), True)
+    whole = np.abs(tries[1:] - p).max(1).reshape(2, -1) > 0.999 * size
+    rise = (errors[:, 1:] - errors[:, :1]).reshape(len(errors), 2, -1)
+    other = np.where(np.isfinite(rise), rise, 0.0)[:, ::-1]
+    table = np.array([tables[n]["kind"] in ("CURVE", "MAP") for n, _ in free], bool)
+    return p, flat | table & (whole & (rise <= np.maximum(slack[:, :, None], ONE_SIDED * other)).all(0)).any(0)
 
 
 def other_starts(job, batch, best, begin, log):
@@ -2008,8 +2018,6 @@ def command_fit(args):
     tasks = [(set(), 0)] + [(g, k + 1) for k, g in enumerate(groups)]
     with ProcessPoolExecutor(min(len(tasks), os.cpu_count() or 1), initializer=_load_worker, initargs=(job,)) as pool:
         _load_worker(job)
-        if hasattr(_worker["model"], "predict") and not WITHOUT_MEMORY:
-            raise JobError(f"{job.model_path}: a function without memory, such as a torque map, is not supported in this release; the model needs start(u, measured, cal) and step(u, state, cal, dt)")
         for note in _worker["notes"]:
             print(f"note: {note}", flush=True)
         whole, *parts = list(pool.map(_fit_part, tasks))
@@ -2113,12 +2121,13 @@ def command_check(args):
         raise JobError("the job, the model, the A2L, the start DCM or the recordings changed since the fit; run fit again")
     if result["quick"]:
         raise JobError("the last fit was --quick, without cross-validation; run fit without it first")
-    parts, notes, share = job.load(job.check_files)
+    model = load_model(job.model_path)
+    parts, notes, share = job.load(job.check_files, not hasattr(model, "predict"))
     if share < 0.5:
         raise JobError("too little of a held-out recording can be used for a fair score. " + "; ".join(notes))
     result["notes"] += notes
     compare = job.j["compare"]
-    batch = Batch(parts, load_model(job.model_path), job.j)
+    batch = Batch(parts, model, job.j)
     fitted = {n: v["value"] for n, v in result["values"].items()}
     before, now = batch.predict(Cal(job.tables)), batch.predict(Cal(job.with_values(fitted)))
     result["check_today"], result["check"] = score(parts, before, compare), score(parts, now, compare)

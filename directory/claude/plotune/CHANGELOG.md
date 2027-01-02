@@ -25,3 +25,5 @@
 ## 0.3.2 — Gateway tool list brought up to date: Bridge I/O and Bridge DAQ, firmware loading, Lab requests, project copy
 
 ## 0.3.3 — bench-calibration: a long fit prints how many start values it has tried for a limit without effect and about how long the rest takes. The fitted values do not change.
+
+## 0.4.0 — bench-calibration also fits functions without a memory, such as torque maps, sensor curves and limit curves (predict in model.py). In those every sample counts, also the first. New for all models: a table value that stands just at a limit, where more costs next to nothing and less a lot, is marked for the engineer. The search itself does not change.
